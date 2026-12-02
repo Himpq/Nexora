@@ -68,6 +68,9 @@
             </div>
         </div>
 
+        <!-- Token 用量日历热力图(GitHub 贡献图样式) -->
+        <TokenUsageHeatmap :labels="heatmapLabels" :values="heatmapValues" />
+
         <!-- 单用户 Token 查询 -->
         <div class="admin-token-trend-card admin-user-token-card">
             <div class="admin-token-trend-head">
@@ -240,6 +243,7 @@
     import { listAdminUsers } from '@/api/admin-users'
     import type { ToolStats, UserTokenStats } from '@/api/admin-stats'
     import { fetchAdminTokenStats, fetchToolStats, fetchTokenTimeseries, fetchUserTokenStats } from '@/api/admin-stats'
+    import TokenUsageHeatmap from './admin/TokenUsageHeatmap.vue'
     import { showError } from '@/stores/notify'
     import { isInsideOpenPopover } from '@/ui/overlay'
 
@@ -264,6 +268,15 @@
         { key: 'tokens', label: '统计 Token', align: 'right' as const, sortValue: (row: { tokens: number }) => row.tokens },
         { key: 'cost', label: '费用', align: 'right' as const, sortValue: (row: { cost: number }) => row.cost },
     ]
+
+    /**
+     * 日历热力图数据。
+     *
+     * 单独拉一年而不是复用趋势图的 30 天:GitHub 式日历图的价值就在于看长期节奏,
+     * 30 天只有 4 列,看不出季节性。后端 days 上限是 365,正好一年。
+     */
+    const heatmapLabels = ref<string[]>([])
+    const heatmapValues = ref<number[]>([])
 
     /** 单用户查询 */
     const userSelectorRef = ref<HTMLElement | null>(null)
@@ -356,7 +369,23 @@
         }
 
         void loadTrend()
+        void loadHeatmap()
         void loadTools()
+    }
+
+    /** 日历热力图:拉一年按天用量 */
+    async function loadHeatmap(): Promise<void> {
+        try {
+            const data = await fetchTokenTimeseries(365)
+
+            heatmapLabels.value = data.labels
+            heatmapValues.value = data.series.total_tokens
+        } catch {
+            // 热力图是补充视图,失败时留空由组件显示「暂无用量数据」,
+            // 不弹错误打扰主统计的展示
+            heatmapLabels.value = []
+            heatmapValues.value = []
+        }
     }
 
     /** Token 趋势图 */

@@ -1,0 +1,42 @@
+/*
+ * subagent-entry.css — 顶栏子代理入口按钮
+ *
+ * 位置:模型选择右侧,只在 NexoraCode 的聊天视图显示。
+ * 作用:常驻入口,不必滚动到派发记录处再点工具行上的 chip。
+ * 角标:执行中的子代理数量,全部完成时自动消失。
+ */
+
+.nc-subagent-entry {
+    position: relative;
+    flex-shrink: 0;
+    margin-left: 6px;
+    color: var(--color-text-secondary);
+    transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.nc-subagent-entry:hover {
+    color: var(--color-text-primary);
+}
+
+/* 面板展开时保持高亮,让用户知道右侧那块是它 */
+.nc-subagent-entry.is-active {
+    color: var(--color-accent-text);
+    background: var(--color-accent-surface);
+}
+
+.nc-subagent-entry-badge {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 7px;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 14px;
+    text-align: center;
+    pointer-events: none;
+}

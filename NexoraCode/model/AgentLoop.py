@@ -23,6 +23,19 @@ from local import ToolExecutor
 from .Provider import ProviderClient, ProviderConfig, _extract_usage_io, describe_usage
 from .ConversationStore import ConversationStore, is_placeholder_title
 from .ContextManager import ContextManager
+from .ImageInputs import (
+    ImageMaterializer,
+    build_tool_image_result,
+    collect_image_metadata,
+    count_image_parts,
+    has_image_parts,
+    image_payload_chars,
+)
+from .LocalAttachments import (
+    build_local_attachment_notice,
+    collect_local_attachment_paths,
+    normalize_local_attachments,
+)
 from .TokenEstimator import TokenEstimator
 from .RetrySettings import DEFAULT_EMPTY_RESPONSE_RETRY_COUNT, configured_retry_count
 from .TitleGenerator import maybe_generate_title
@@ -279,9 +292,14 @@ class AgentLoop:
         self.provider = provider
         self.executor = executor
         self.store = store
-        self.context_manager = ContextManager(provider, store)
+        self.image_materializer = ImageMaterializer()
+        self.context_manager = ContextManager(
+            provider,
+            store,
+            image_materializer=self.image_materializer,
+        )
 
-    def stream_send(self, conversation_id: str, user_text: str, system_prompt: str = "", cancel_checker: Any = None, force_context_compression: bool = False, injection_sources: Any = None, skip_user_message: bool = False, enable_thinking: bool | None = None, queue_item_id: str = "", should_yield_for_guidance: Any = None) -> Generator[dict, None, None]:
+    def stream_send(self, conversation_id: str, user_text: str, system_prompt: str = "", cancel_checker: Any = None, force_context_compression: bool = False, injection_sources: Any = None, skip_user_message: bool = False, enable_thinking: bool | None = None, queue_item_id: str = "", should_yield_for_guidance: Any = None, attachments: list | None = None) -> Generator[dict, None, None]:
         conversation = self.store.get(conversation_id) if conversation_id else None
 
         if conversation is None:
@@ -324,7 +342,21 @@ class AgentLoop:
             if queue_item_id:
                 user_message["queue_item_id"] = str(queue_item_id)
 
+            local_attachment_paths = collect_local_attachment_paths(attachments)
+
+            if local_attachment_paths:
+                user_message["attachments"] = normalize_local_attachments(attachments)
+
             self.store.append_message(conversation_id, user_message)
+
+            # 附件路径以 system 消息紧跟用户消息写入历史：模型本轮及后续轮次
+            # 都能看到用户附了哪些文件，并自行用 local_* 工具读取。
+            if local_attachment_paths:
+                self.store.append_message(conversation_id, {
+                    "role": "system",
+                    "content": build_local_attachment_notice(local_attachment_paths),
+                    "timestamp": _now(),
+                })
 
             if queue_item_id:
                 yield {
@@ -403,6 +435,8 @@ class AgentLoop:
             DEFAULT_EMPTY_RESPONSE_RETRY_COUNT,
         )
         retry_after_empty_response = False
+        # 图片请求首包前失败时只允许回退一次：本次请求内第二次错误交回原有错误处理。
+        image_rollback_used = False
         # 本次请求内的自动重试记录（正文开始前的请求错误 / 正文为空）。
         # 落盘进 metadata.auto_retries，重进对话后仍能看到重试过程提示。
         auto_retries: list[dict] = []
@@ -565,6 +599,15 @@ class AgentLoop:
 
                 force_context_compression = False
                 retry_after_empty_response = False
+
+                # 只有历史末尾这组 tool 结果里新增的图片才允许回退；
+                # 之前轮次已经成功发送的图片留在历史里，继续参与缓存前缀。
+                pending_image_call_ids = self._pending_image_call_ids(conversation_id)
+                image_attempt = (
+                    bool(pending_image_call_ids)
+                    and has_image_parts(messages)
+                    and not image_rollback_used
+                )
             except Exception:
                 _LOGGER.exception("[LocalContext] prepare_failed conversation=%s", conversation_id)
                 raise
@@ -591,7 +634,7 @@ class AgentLoop:
 
             if request_first_round_chars <= 0:
                 try:
-                    request_first_round_chars = len(json.dumps(messages, ensure_ascii=False, default=str))
+                    request_first_round_chars = TokenEstimator.serialized_length(messages)
                 except Exception:
                     request_first_round_chars = 0
 
@@ -613,6 +656,7 @@ class AgentLoop:
                     tools=tools,
                     max_tokens=request_max_tokens,
                     enable_thinking=enable_thinking,
+                    auto_retry=not image_attempt,
                 ):
                     if not provider_first_event_logged:
                         provider_first_event_logged = True
@@ -666,6 +710,16 @@ class AgentLoop:
                         conversation_id,
                     )
                     break
+
+                # 图片请求在首包前失败：只回退本轮新增图片，把 Provider 原文写回
+                # 对应 local_file_read 的工具结果，然后重发一次。第二次错误不再
+                # 在这里处理，交回下面的原有错误路径。
+                no_reply = not assistant_parts and not assistant_reasoning_parts and not assistant_tool_calls
+
+                if image_attempt and no_reply and pending_image_call_ids:
+                    image_rollback_used = True
+                    self._rollback_tool_images(conversation_id, pending_image_call_ids, exc)
+                    continue
 
                 # 模型流异常：打印完整错误（含 HTTP 状态与响应体），便于定位 4xx/5xx 配置问题。
                 _LOGGER.exception("[LocalAgent] provider stream error conversation=%s", conversation_id)
@@ -725,8 +779,9 @@ class AgentLoop:
 
             if last_round_io:
                 # 每次模型调用的缓存命中观测：raw/cached 来自上游 usage，
-                # request_chars 是本轮实际发送的消息前缀字符数，便于对照命中率。
-                request_chars = len(json.dumps(messages, ensure_ascii=False, default=str))
+                # request_chars 是脱敏后的请求字符数，image_chars 单独记录
+                # base64 载荷大小，便于判断图片是否进入缓存前缀。
+                request_chars = TokenEstimator.serialized_length(messages)
                 print(
                     f"[LocalCache] conversation={conversation_id} round={round_index} "
                     f"raw_input={int(last_round_io.get('raw_input') or 0)} "
@@ -734,6 +789,7 @@ class AgentLoop:
                     f"effective_input={int(last_round_io.get('effective_input') or 0)} "
                     f"output={int(last_round_io.get('output') or 0)} "
                     f"request_chars={request_chars} messages={len(messages)} tools={len(tools)} "
+                    f"images={count_image_parts(messages)} image_chars={image_payload_chars(messages)} "
                     f"cached_source={str(last_round_io.get('cached_tokens_source') or '-')} "
                     f"raw_usage={describe_usage(round_usage)}"
                 )
@@ -1114,15 +1170,18 @@ class AgentLoop:
                     "success": success,
                 }
 
-                self.store.append_message(
-                    conversation_id,
-                    {
-                        "role": "tool",
-                        "tool_call_id": call_id,
-                        "content": tool_content,
-                        "timestamp": _now(),
-                    },
-                )
+                tool_message = {
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": tool_content,
+                    "timestamp": _now(),
+                }
+                image_inputs = result.get("image_inputs")
+
+                if image_inputs:
+                    tool_message["metadata"] = {"image_inputs": image_inputs}
+
+                self.store.append_message(conversation_id, tool_message)
 
                 if authorization["decision"] == "allow":
                     tool_results_executed += 1
@@ -1511,10 +1570,90 @@ class AgentLoop:
                 "content": str(result.get("error") or detail.get("error") or "工具执行失败"),
             }
 
-        # 工具结果以简洁 Markdown 呈现，避免整段 JSON dump 污染模型上下文。
-        from .Present import present_tool_result
+        # 工具结果以简洁 Markdown 呈现；图片在这里完成编码，base64 只存在于
+        # 进程内，不进入工具文本，也不进入 ToolExecutor 的长字符串截断逻辑。
+        image_result = build_tool_image_result(detail, self.image_materializer)
 
-        return {"success": True, "content": present_tool_result(detail)}
+        if not image_result["success"]:
+            return {"success": False, "content": image_result["content"]}
+
+        return {
+            "success": True,
+            "content": image_result["content"],
+            "image_inputs": image_result["image_inputs"],
+        }
+
+    def _pending_image_call_ids(self, conversation_id: str) -> list[str]:
+        """返回历史末尾连续 tool 结果里带图片元信息的调用 ID。
+
+        模型成功响应后会在工具结果之后追加 assistant 消息，因此这里扫描到的
+        只可能是尚未发送给模型的当前轮图片；权限授权后的续跑同样适用。
+        """
+
+        conversation = self.store.get(conversation_id) or {}
+        messages = conversation.get("messages")
+        messages = messages if isinstance(messages, list) else []
+        call_ids: list[str] = []
+
+        for message in reversed(messages):
+            role = str(message.get("role") or "")
+
+            # 权限续跑等路径会在工具结果之后追加 system 注入块；
+            # 它们不构成工具协议结果，扫描时跳过，继续找前面的 tool 消息。
+            if role == "system":
+                continue
+
+            if role != "tool":
+                break
+
+            if not collect_image_metadata(message):
+                continue
+
+            call_id = str(message.get("tool_call_id") or "").strip()
+
+            if call_id:
+                call_ids.append(call_id)
+
+        call_ids.reverse()
+        return call_ids
+
+    def _rollback_tool_images(self, conversation_id: str, call_ids: list[str], error: Exception) -> None:
+        """只回退当前轮新增的图片：把 Provider 原文写回工具结果并删除图片元信息。"""
+
+        error_text = str(error or "").strip() or "unknown provider error"
+        note = (
+            "\n\n- Image Input: 发送失败\n"
+            f"- Provider Error: {error_text}\n"
+            "  请勿根据文件名或元数据猜测图片内容；如需继续，请按错误信息调整方案。"
+        )
+        conversation = self.store.get(conversation_id) or {}
+        messages = conversation.get("messages")
+        messages = messages if isinstance(messages, list) else []
+
+        for call_id in call_ids:
+            tool_content = ""
+
+            for message in reversed(messages):
+                if (
+                    str(message.get("role") or "") == "tool"
+                    and str(message.get("tool_call_id") or "") == call_id
+                ):
+                    tool_content = str(message.get("content") or "")
+                    break
+
+            if not tool_content:
+                print(
+                    f"[LocalImage] rollback_missing_tool_result "
+                    f"conversation={conversation_id} call_id={call_id}"
+                )
+                continue
+
+            self.store.fail_tool_image_input(conversation_id, call_id, tool_content + note)
+
+        print(
+            f"[LocalImage] rollback conversation={conversation_id} "
+            f"images={len(call_ids)} error={error_text[:240]}"
+        )
 
     @staticmethod
     def _group_tool_calls(events: list[dict]) -> list[dict]:

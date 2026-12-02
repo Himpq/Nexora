@@ -690,8 +690,13 @@ class ProviderClient:
         tool_choice: Any = "auto",
         max_tokens: Optional[int] = None,
         enable_thinking: bool | None = None,
+        auto_retry: bool = True,
     ) -> Generator[dict, None, None]:
-        """流式发送请求；断流后携带已输出正文续写，并只交付完整尝试的工具元数据。"""
+        """流式发送请求；断流后携带已输出正文续写，并只交付完整尝试的工具元数据。
+
+        auto_retry=False 用于图片请求首包前的失败：由 AgentLoop 先回退本轮图片，
+        不应在这里先重试 5 次，否则用户要等完整退避链才看到回退结果。
+        """
         if not self.config.is_configured():
             raise ProviderError("Provider 未配置：请先在设置中填写 base_url / model")
 
@@ -787,7 +792,7 @@ class ProviderClient:
 
                     return
 
-                if self._cancel_event.is_set() or retry_index >= retry_limit:
+                if not auto_retry or self._cancel_event.is_set() or retry_index >= retry_limit:
                     raise
 
                 partial_content_parts.extend(attempt_content_parts)

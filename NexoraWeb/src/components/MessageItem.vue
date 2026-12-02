@@ -57,18 +57,13 @@
 
                     <div
                         v-for="att in fileAttachments"
-                        :key="att.url || att.name"
+                        :key="att.url || att.local_path || att.name"
                         class="message-attachment file"
-                        :title="att.type === 'sandbox_file' ? `沙箱文件: ${att.sandbox_path || ''}` : att.name"
+                        :title="attachmentTitle(att)"
                     >
-                        <i
-                            :class="att.type === 'sandbox_file'
-                                ? 'fa-solid fa-folder-tree'
-                                : (att.type === 'text' ? 'fa-regular fa-file-lines' : 'fa-regular fa-file')"
-                            aria-hidden="true"
-                        ></i>
+                        <i :class="attachmentIconClass(att)" aria-hidden="true"></i>
                         <span class="name">{{ att.name || 'attachment' }}</span>
-                        <span class="meta">{{ formatFileSize(att.size || 0) }}</span>
+                        <span v-if="formatFileSize(att.size)" class="meta">{{ formatFileSize(att.size) }}</span>
                     </div>
                 </div>
 
@@ -246,6 +241,8 @@
     import type { ChatMessage } from '@/api/conversations'
     import type { MessageSegment } from '@/stream/messageSegments'
     import type { KnowledgeReference } from '@/stream/knowledgeReferences'
+    import { readSubagentConversationIdFromResult, readSubagentNameFromResult } from '@/api/subagent'
+    import { openSubagentDetail } from '@/ui/subagentPanel'
     import {
         buildChineseToolAction,
         buildMapResultMarkdown,
@@ -406,6 +403,11 @@
     /** 文件读取类工具:结果只保留折叠摘要,不提供展开(对齐原版 isFileReadTool 规则) */
     function isFileReadToolName(rawName: string): boolean {
         return /(?:^|_)(?:local_|cloud_)?file_read$/i.test(String(rawName || ''))
+    }
+
+    /** 文件修改类工具:输出里带 diff 围栏,交给绿红渲染器 */
+    function isFilePatchToolName(rawName: string): boolean {
+        return /(?:^|_)(?:local_|cloud_)?file_(?:patch|write)$/i.test(String(rawName || ''))
     }
 
     /** 工具结果文本 → JSON 载荷(非 JSON 返回 null,对齐原版 parseToolResultPayload) */
@@ -722,6 +724,26 @@
     })
 
     /**
+     * 子代理工具行的绑定字段:工具结果里带 conversation_id 时,
+     * 该行标题额外渲染子代理名称高亮(点击打开只读进度面板)。
+     *
+     * id 只存在于结果里 —— 父代理派发时只传自己起的 name,
+     * 会话 id 由后端创建后才产生(见 SubagentTool 的 result.conversation_id)。
+     */
+    function readSubagentBinding(rawResult: string): Pick<ToolRenderItem, 'subagentConversationId' | 'subagentName'> {
+        const conversationId = readSubagentConversationIdFromResult(rawResult)
+
+        if (!conversationId) {
+            return {}
+        }
+
+        return {
+            subagentConversationId: conversationId,
+            subagentName: readSubagentNameFromResult(rawResult),
+        }
+    }
+
+    /**
      * 渲染上下文:子组件 MessageRenderItem 通过 inject 取用。
      * 用 provide 而非逐项 props,避免十几个回调穿透。
      */
@@ -747,6 +769,9 @@
         submitQuestionOther,
         handleKnowledgeReference,
         emitOpenImage: (url: string) => emit('open-image', url),
+        openSubagentPanel: (conversationId: string, name: string) => {
+            void openSubagentDetail(String(props.conversationId || ''), conversationId, name)
+        },
     } as MessageItemRenderContext)
 
     /** 结果落位到工具行:更新标题/状态/输出(文件读取类不提供展开,对齐原版规则) */
@@ -770,6 +795,9 @@
         item.markdownMode = markdownMode
         item.exaImageGallery = exaImageGallery
         item.generatedImageGallery = generatedImageGallery
+
+        // 子代理绑定:派发类工具的结果里带 conversation_id,据此把工具行接到进度面板
+        Object.assign(item, readSubagentBinding(rawResult))
 
         if (isFileReadToolName(item.rawName)) {
             item.outputText = ''
@@ -796,6 +824,12 @@
 
         item.outputText = output
         item.hasOutput = !!item.outputText.trim()
+
+        // NexoraCode:文件修改类工具把完整结果交给 diff 卡片渲染，
+        // 卡片自己解析元信息（文件/hash/增删）与 ```diff 围栏，输出面板不再重复显示原文。
+        if (props.nexoracode && isFilePatchToolName(item.rawName)) {
+            item.diffText = output
+        }
     }
 
     /** 用户手动状态优先;设置允许时,流式期展开执行中的工具和最新结果。 */
@@ -1682,6 +1716,8 @@
         asset_url?: string
         size?: number
         sandbox_path?: string
+        /** 本地文件真实磁盘路径（NexoraCode 桌面端拖入，无 URL） */
+        local_path?: string
     }
 
     /**
@@ -1727,6 +1763,24 @@
 
             seen.add(signature)
 
+            // 本地文件（NexoraCode 桌面端拖入/粘贴）只有磁盘路径，
+            // 图片经本地服务读出字节渲染，其余按文件胶囊展示。
+            const localPath = String(record.local_path || '').trim()
+
+            if (localPath) {
+                list.push({
+                    type: 'local_file',
+                    mime: String(record.mime || '').toLowerCase(),
+                    name: String(record.name || '').trim() || localPath.split(/[\\/]/).filter(Boolean).pop() || 'attachment',
+                    url: `/nc/api/local-image?path=${encodeURIComponent(localPath)}`,
+                    size: Number(record.size || 0),
+                    sandbox_path: '',
+                    local_path: localPath,
+                })
+
+                return
+            }
+
             // 兼容旧会话：仅有 sandbox_path / stored_path 时即时合成下载链接（对齐原版旧数据）
             const sandbox = String(record.sandbox_path || record.stored_path || '').trim()
             const url = String(
@@ -1750,6 +1804,32 @@
         return list
     })
 
+    /** 附件悬停提示：本地文件展示完整磁盘路径，其余按类型描述 */
+    function attachmentTitle(att: MessageAttachment): string {
+        if (att.type === 'local_file') {
+            return `本地文件: ${att.local_path || att.name || ''}`
+        }
+
+        if (att.type === 'sandbox_file') {
+            return `沙箱文件: ${att.sandbox_path || ''}`
+        }
+
+        return att.name || 'attachment'
+    }
+
+    /** 附件图标：本地文件用磁盘图标，其余按类型区分 */
+    function attachmentIconClass(att: MessageAttachment): string {
+        if (att.type === 'local_file') {
+            return 'fa-solid fa-hard-drive'
+        }
+
+        if (att.type === 'sandbox_file') {
+            return 'fa-solid fa-folder-tree'
+        }
+
+        return att.type === 'text' ? 'fa-regular fa-file-lines' : 'fa-regular fa-file'
+    }
+
     /** 图片附件:type 为 image/image_url 或 mime 以 image/ 开头，兼容旧 sandbox_file 按扩展名判断(对齐原版缩略图) */
     const imageAttachments = computed(() => {
         return attachments.value.filter((att) => {
@@ -1761,7 +1841,8 @@
                 return true
             }
 
-            const name = String(att.name || att.sandbox_path || '').toLowerCase()
+            // 本地文件按扩展名判定：非图片的 local_file 仍是文件胶囊
+            const name = String(att.name || att.sandbox_path || att.local_path || '').toLowerCase()
 
             return /\.(png|jpe?g|gif|webp|bmp|svg)$/.test(name)
         })
@@ -1775,12 +1856,14 @@
     /** 是否含图片附件(决定 message-attachments 是否加 file-list 类) */
     const hasImageAttachments = computed(() => imageAttachments.value.length > 0)
 
-    /** 文件大小格式化(对齐原版 chat_files.js formatFileSize) */
-    function formatFileSize(bytes: number): string {
+    /** 文件大小格式化(对齐原版 chat_files.js formatFileSize)
+        无有效体积时返回空字符串:本地拖入文件不经上传、前端拿不到字节数,
+        不显示体积而不是显示误导性的 "0 B" */
+    function formatFileSize(bytes?: number): string {
         const n = Number(bytes || 0)
 
         if (!Number.isFinite(n) || n <= 0) {
-            return '0 B'
+            return ''
         }
 
         const units = ['B', 'KB', 'MB', 'GB', 'TB']

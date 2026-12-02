@@ -274,6 +274,13 @@
                         <label>状态</label>
                         <SettingSelect v-model="modelForm.status" :options="modelStatusOptions" width="100%" />
                     </div>
+                    <div class="gddp-form-field">
+                        <label class="settings-toggle-row" for="adminModelVision">
+                            <input id="adminModelVision" v-model="modelForm.vision" type="checkbox">
+                            <span>支持图片输入（Vision）</span>
+                        </label>
+                        <div class="settings-help-text" style="margin-top:6px;">勾选后 cloud_file_read 读到图片时会把原图附进上下文；不勾选则按模型名与上游元数据自动判断</div>
+                    </div>
                 </section>
                 <section class="admin-model-form-section admin-model-pricing-section">
                     <div class="admin-model-form-section-head">
@@ -602,6 +609,7 @@
                 name: String(info.name || id),
                 status: String(info.status || ''),
                 context_window: Number(info.context_window || 0),
+                vision: info.vision === true,
                 pricing: info.pricing || null,
             }))
     })
@@ -1482,6 +1490,7 @@
         provider: '',
         context_window: '',
         status: 'normal',
+        vision: false,
         input_per_million: '',
         output_per_million: '',
         cache_hit_per_million: '',
@@ -1495,6 +1504,7 @@
         modelForm.provider = selectedProvider.value || (providers.value[0] || '')
         modelForm.context_window = ''
         modelForm.status = 'normal'
+        modelForm.vision = false
         modelForm.input_per_million = ''
         modelForm.output_per_million = ''
         modelForm.cache_hit_per_million = ''
@@ -1502,13 +1512,14 @@
     }
 
     /** 打开编辑模型弹窗 */
-    function handleEditModel(model: { id: string; name: string; status: string; context_window: number; pricing?: ModelPricing | null }): void {
+    function handleEditModel(model: { id: string; name: string; status: string; context_window: number; vision?: boolean; pricing?: ModelPricing | null }): void {
         editingModel.value = model.id
         modelForm.model_id = model.id
         modelForm.name = model.name === model.id ? '' : model.name
         modelForm.provider = selectedProvider.value
         modelForm.context_window = model.context_window ? String(model.context_window) : ''
         modelForm.status = normalizeStatus(model.status) === 'unknown' ? 'normal' : model.status
+        modelForm.vision = model.vision === true
         modelForm.input_per_million = model.pricing ? String(model.pricing.input_per_million) : ''
         modelForm.output_per_million = model.pricing ? String(model.pricing.output_per_million) : ''
         modelForm.cache_hit_per_million = model.pricing ? String(model.pricing.cache_hit_per_million) : ''
@@ -1560,6 +1571,7 @@
                 provider: modelForm.provider,
                 status: modelForm.status,
                 context_window: Number(modelForm.context_window) || 0,
+                vision: modelForm.vision,
                 pricing,
             })
 

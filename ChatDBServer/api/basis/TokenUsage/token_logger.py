@@ -207,6 +207,14 @@ def token_log_path_for_context(context: Dict[str, Any]) -> str:
     return os.path.join(PAPI_LOG_ROOT, key_slug, TOKEN_LOG_FILENAME)
 
 
+def papi_token_log_path_for_key(key_id: Any) -> str:
+    """按 PAPI Key id 解析其 token 日志路径，供限额统计复用。"""
+    key_slug = _clean_slug(key_id)
+    if not key_slug:
+        raise ValueError("PAPI token log requires a valid api key id")
+    return os.path.join(PAPI_LOG_ROOT, key_slug, TOKEN_LOG_FILENAME)
+
+
 def image_log_path_for_context(context: Dict[str, Any]) -> str:
     ctx = context if isinstance(context, dict) else {}
     key_slug = str(ctx.get("api_key_slug") or "").strip()

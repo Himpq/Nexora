@@ -32,6 +32,7 @@ from .usage_logs import (
     usage_record_total_tokens,
     usage_jsonl_path,
 )
+from .key_quota import check_key_inference_quota, get_key_inference_usage, is_inference_generation_path
 from .billing import (
     build_billing_snapshot,
     build_log_billing,
@@ -50,6 +51,7 @@ from .token_logger import (
     iter_papi_image_log_entries,
     iter_papi_token_log_entries,
     normalize_papi_usage,
+    papi_token_log_path_for_key,
     record_papi_image_generation,
     record_papi_token_usage,
     token_log_path_for_context,

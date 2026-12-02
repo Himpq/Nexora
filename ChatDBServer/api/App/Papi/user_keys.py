@@ -5,7 +5,7 @@ from typing import Any, Dict, Optional
 
 from flask import Blueprint, jsonify, request, session
 
-from basis.Permission.AuthKey import EXPIRE_PRESETS, PERMISSION_LABELS, normalize_permissions
+from basis.Permission.AuthKey import EXPIRE_PRESETS, PERMISSION_LABELS, normalize_inference_limit, normalize_permissions
 
 from .admin_keys import (
     _build_public_api_key_state,
@@ -136,6 +136,7 @@ def create_user_papi_key():
             owner=username,
             name=str(data.get("name") or "").strip(),
             actor=username,
+            inference_limit=data.get("inference_limit"),
         )
         _save_public_api_enabled(True)
         return jsonify({
@@ -206,6 +207,7 @@ def update_user_papi_key(key_id: str):
             expire_option=str(data.get("expire") or "").strip().lower() if "expire" in data else None,
             name=str(data.get("name") or "").strip() if "name" in data else None,
             actor=_current_username(),
+            inference_limit=normalize_inference_limit(data.get("inference_limit")) if "inference_limit" in data else None,
         )
         return jsonify({
             "success": True,

@@ -30,6 +30,7 @@
     <link rel="stylesheet" href="/settings-noselect.css?v=20261012_noselect_01"/>
     <link rel="stylesheet" href="/github-project-settings.css?v=20261012_github_project_01"/>
     <link rel="stylesheet" href="/permissions-settings.css?v=20261010_integrated_settings_01"/>
+    <link rel="stylesheet" href="/usage-heap.css?v=20261106_usage_heap_09"/>
     <link rel="stylesheet" href="/plugins-settings.css"/>
     <link rel="stylesheet" href="/static/css/telemetry.css"/>
     <link rel="stylesheet" href="/static/vendor/fontawesome/css/all.min.css"/>
@@ -77,6 +78,7 @@
                     </button>
                     <div id="statistics-nav-subitems" class="nav-subitems">
                         <div class="nav-subitems-inner">
+                            <button type="button" class="nav-subitem" data-view="token-usage">Token 统计</button>
                             <button type="button" class="nav-subitem" data-view="statistics">自动审批统计</button>
                         </div>
                     </div>
@@ -373,8 +375,36 @@
 
             </section>
 
+            <section id="view-token-usage" class="view">
+                <h1>Token 统计</h1>
+
+                <!--
+                    Token 用量格子图:一列一周共 7 格,底部为周一。
+                    按周模式从底部连续堆叠表示整周用量;按日模式每格单独上色表示当天用量。
+                    没有用量的格子留浅色占位,hover 显示对应日期与实际用量。
+                -->
+                <div class="usage-heap-card">
+                    <div class="usage-heap-head">
+                        <div>
+                            <h2>Token 用量</h2>
+                            <p class="permission-note">本机所有会话的模型用量。按周看整周高低，按日看一周内每天的分布。</p>
+                        </div>
+                        <div class="usage-heap-actions">
+                            <div class="usage-heap-modes" role="group" aria-label="统计粒度">
+                                <button type="button" class="usage-heap-mode-btn is-active" data-mode="week" aria-pressed="true">按周</button>
+                                <button type="button" class="usage-heap-mode-btn" data-mode="day" aria-pressed="false">按日</button>
+                            </div>
+                            <button id="usage-heap-refresh" type="button" class="secondary">刷新</button>
+                        </div>
+                    </div>
+                    <div id="usage-heap" class="usage-heap" role="img" aria-label="Token 用量堆叠图">
+                        <div class="usage-heap-empty">正在读取用量…</div>
+                    </div>
+                </div>
+            </section>
+
             <section id="view-statistics" class="view">
-                <h1>统计</h1>
+                <h1>自动审批统计</h1>
                 <div id="permission-statistics-panel" class="permission-statistics-panel">
                     <div class="permission-statistics-heading">
                         <div>
@@ -485,6 +515,7 @@
     <script src="/settings.js"></script>
     <script src="/provider-settings.js?v=20261014_provider_templates_01"></script>
     <script src="/permissions-settings.js?v=20261010_integrated_settings_01"></script>
+    <script src="/usage-heap.js?v=20261106_usage_heap_09"></script>
     <script src="/remote-settings.js"></script>
     <script src="/plugins-settings.js"></script>
     <script src="/github-project-settings.js?v=20261012_github_project_01"></script>

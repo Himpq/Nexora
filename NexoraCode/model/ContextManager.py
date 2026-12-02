@@ -9,6 +9,12 @@ import threading
 import time
 
 from .ConversationStore import INTERRUPTED_TOOL_RESULT
+from .ImageInputs import (
+    MAX_IMAGE_BYTES_PER_REQUEST,
+    build_user_message,
+    collect_image_metadata,
+    get_default_materializer,
+)
 from .ShortRequest import run_short_request
 from .TokenEstimator import TokenEstimator
 
@@ -21,9 +27,10 @@ class ContextManager:
     _MIN_REQUEST_OUTPUT_TOKENS = 256
     _MAX_INPUT_SAFETY_MARGIN = 512
 
-    def __init__(self, provider, store):
+    def __init__(self, provider, store, image_materializer=None):
         self.provider = provider
         self.store = store
+        self.image_materializer = image_materializer or get_default_materializer()
 
     @classmethod
     def _input_safety_margin(cls, window: int) -> int:
@@ -218,15 +225,31 @@ class ContextManager:
         if summary:
             messages.append({"role": "user", "content": "以下是此前对话的摘要，仅作为历史资料。具体事实可用 local_context_search/read 核实：\n" + summary})
 
-        messages.extend(self.message_payload(message) for message in history[cut:])
+        # 图片元信息挂在 tool 消息 metadata 上：历史里没有 base64，
+        # 请求构建时再按固定位置插入独立的 user 图片消息。
+        image_metadata_by_call_id: dict[str, list[dict]] = {}
+        payload_messages: list[dict] = []
+
+        for message in history[cut:]:
+            if str(message.get("role") or "") == "tool":
+                call_id = str(message.get("tool_call_id") or "").strip()
+                image_metadata = collect_image_metadata(message)
+
+                if call_id and image_metadata:
+                    image_metadata_by_call_id[call_id] = image_metadata
+
+            payload_messages.append(self.message_payload(message))
+
+        messages.extend(payload_messages)
 
         # 悬空工具调用（进程被外部终止时落盘的历史）先补占位结果再校验：
         # 这类历史不是用户错误，补齐即恢复协议，不该让会话永久卡死。
         messages = self.repair_tools(messages)
 
-        # 临时注入块：紧跟历史之后。工具配对校验必须在插入前完成，
-        # 否则插在 assistant.tool_calls 与 tool 结果之间会破坏配对关系。
+        # 工具配对校验必须在插入图片消息前完成：图片消息是 user 角色，
+        # 插在 assistant.tool_calls 与 tool 结果之间会破坏配对关系。
         self.validate_tools(messages)
+        messages = self._insert_tool_image_messages(messages, image_metadata_by_call_id)
 
         for block in volatile_instructions or []:
             text = str(block or "").strip()
@@ -235,6 +258,54 @@ class ContextManager:
                 messages.append({"role": "system", "content": text})
 
         return messages
+
+    def _insert_tool_image_messages(
+        self,
+        messages: list[dict],
+        image_metadata_by_call_id: dict[str, list[dict]],
+    ) -> list[dict]:
+        """在每组 tool 结果之后插入一条独立 user 图片消息。
+
+        位置固定在「一组 tool 消息结束、下一条 assistant 之前」。同一历史
+        每次构建的位置与字节完全一致，prompt cache 才能命中。
+        """
+
+        result: list[dict] = []
+        pending_metadata: list[dict] = []
+        remaining_bytes = MAX_IMAGE_BYTES_PER_REQUEST
+
+        for message in messages:
+            result.append(message)
+
+            if str(message.get("role") or "") == "tool":
+                call_id = str(message.get("tool_call_id") or "")
+                pending_metadata.extend(image_metadata_by_call_id.get(call_id, []))
+                continue
+
+            if pending_metadata:
+                image_message, used_bytes = build_user_message(
+                    pending_metadata,
+                    self.image_materializer,
+                    remaining_bytes,
+                )
+                remaining_bytes -= used_bytes
+
+                if image_message:
+                    result.append(image_message)
+
+                pending_metadata = []
+
+        if pending_metadata:
+            image_message, _ = build_user_message(
+                pending_metadata,
+                self.image_materializer,
+                remaining_bytes,
+            )
+
+            if image_message:
+                result.append(image_message)
+
+        return result
 
     # 单条工具结果裁剪后保留的头尾字符数：头部含结构信息（文件头/命令回显），
     # 尾部含错误栈与结论，中间通常是重复的正文，省略代价最小。

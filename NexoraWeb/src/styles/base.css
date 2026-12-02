@@ -94,4 +94,11 @@ body{
 
   /* toast 通知必须始终浮于全站所有弹窗/小窗之上（设置小窗弹窗栈基线 20000，每层 +20） */
   --z-toast: 40000;
+
+  /*
+   * 子代理面板宽度(运行时由 ui/subagentPanel.ts 写入)。
+   * 只描述面板自身宽度;主内容区右侧的固定定位元素不需要额外偏移,
+   * 因为 .main-content 带 transform,本身就是 fixed 的包含块。
+   */
+  --subagent-panel-width: 460px;
 }

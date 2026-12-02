@@ -50,7 +50,9 @@ class UserFileSandbox:
         ".webp": "image/webp",
         ".bmp": "image/bmp",
     }
-    IMAGE_MODEL_MAX_BYTES = 12 * 1024 * 1024
+    # 单张图片原始字节上限(压缩前)。模型实际收到的图片由 basis.Model.image_input 规范化,
+    # 这里的上限只用于挡住超大的原图读取, 避免一次把几十 MB 拉进内存。
+    IMAGE_ASSET_MAX_BYTES = 32 * 1024 * 1024
     ALLOWED_UPLOAD_EXTS = ALLOWED_TEXT_EXTS | PARSED_BINARY_EXTS | IMAGE_EXTS
     FILE_READ_MAX_LINES = 500
     FILE_READ_MAX_CHARS = 10000
@@ -781,14 +783,14 @@ class UserFileSandbox:
 
         abs_path = self._get_abs_path(entry)
         with open(abs_path, "rb") as f:
-            image_bytes = f.read(self.IMAGE_MODEL_MAX_BYTES + 1)
+            image_bytes = f.read(self.IMAGE_ASSET_MAX_BYTES + 1)
 
         if not image_bytes:
             raise ValueError("图片文件为空。")
 
-        if len(image_bytes) > self.IMAGE_MODEL_MAX_BYTES:
+        if len(image_bytes) > self.IMAGE_ASSET_MAX_BYTES:
             raise ValueError(
-                f"图片文件过大，模型图片输入上限为 {self.IMAGE_MODEL_MAX_BYTES} 字节。"
+                f"图片文件过大，单张图片上限为 {self.IMAGE_ASSET_MAX_BYTES} 字节。"
             )
 
         return {

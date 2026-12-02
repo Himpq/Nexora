@@ -12,10 +12,15 @@
 <template>
     <div class="input-dock" :class="{ 'input-dock-collapsed': inputDockCollapsed }">
         <!-- 待发送附件条(对齐原版 filePreviewArea:卡片式预览,右上角删除) -->
-        <div v-if="attachmentList.length" class="input-attachments" id="filePreviewArea">
+        <div
+            v-if="attachmentList.length"
+            class="input-attachments"
+            id="filePreviewArea"
+            @wheel="handleAttachmentsWheel"
+        >
             <div
                 v-for="(att, index) in attachmentList"
-                :key="`${att.sandbox_path || att.name}-${index}`"
+                :key="`${att.local_path || att.sandbox_path || att.name}-${index}`"
                 class="upload-preview-card"
                 :class="isImageAttachment(att) ? 'is-image' : 'is-file'"
             >
@@ -34,7 +39,7 @@
                 </div>
 
                 <div class="upload-preview-body">
-                    <div class="upload-preview-title" :title="att.sandbox_path || att.name">{{ attachmentDisplayName(att) }}</div>
+                    <div class="upload-preview-title" :title="att.local_path || att.sandbox_path || att.name">{{ attachmentDisplayName(att) }}</div>
                     <div class="upload-preview-meta">{{ attachmentMeta(att) }}</div>
                 </div>
             </div>
@@ -60,7 +65,7 @@
                 :class="{ 'input-collapsed': inputContainerCollapsed, 'is-multiline': isMultiline, 'tools-mode-menu-open': toolsMenuOpen, 'file-drop-active': isDragOver }"
                 @dragover.prevent="handleDragOver"
                 @dragleave="handleDragLeave"
-                @drop.prevent="handleDrop"
+                @drop="handleDrop"
             >
                 <!-- 行内工具簇(左侧):上传 / Thinking / Search / Tools —— 与正文同排,不占独立行 -->
                 <div class="input-options">
@@ -136,6 +141,7 @@
                     :value="draft"
                     @input="handleInput"
                     @keydown="handleKeydown"
+                    @paste="handlePaste"
                 >                </textarea>
 
                 <!-- 上下文/队列状态簇:作为容器独立子级(桌面与 footer 同排视觉不变;
@@ -247,6 +253,7 @@
 
     import type { AttachmentInput } from '@/api/attachments'
     import { uploadFile } from '@/api/files-center'
+    import { readClipboardImages, uploadClipboardImage } from '@/bridge/clipboardImage'
     import { useConversationStore } from '@/stores/conversation'
     import { useModelStore } from '@/stores/model'
     import { showToast } from '@/stores/notify'
@@ -678,13 +685,24 @@
 
     /** 是否图片附件(原版 type=image 显缩略图;本端按扩展名推断) */
     function isImageAttachment(att: AttachmentInput): boolean {
-        const name = String(att.name || att.original_name || att.sandbox_path || '').toLowerCase()
+        const name = String(att.name || att.original_name || att.sandbox_path || att.local_path || '').toLowerCase()
 
         return /\.(png|jpe?g|gif|webp|bmp|svg)$/.test(name)
     }
 
-    /** 图片附件预览 URL(对齐原版 file.url:走文件中心 inline 下载) */
+    /**
+     * 图片附件预览 URL。
+     *
+     * 本地文件只有磁盘路径，没有可访问 URL，走本地服务 /nc/api/local-image 读出字节；
+     * 云端沙箱文件仍走文件中心 inline 下载。
+     */
     function attachmentPreviewUrl(att: AttachmentInput): string {
+        const localPath = String(att.local_path || '').trim()
+
+        if (localPath) {
+            return `/nc/api/local-image?path=${encodeURIComponent(localPath)}`
+        }
+
         const fileRef = String(att.sandbox_path || att.stored_path || '').trim()
 
         if (!fileRef) {
@@ -746,12 +764,49 @@
         }
     }
 
+    /**
+     * 附件条滚轮横向滚动。
+     *
+     * 浏览器滚轮只产生纵向 deltaY，横向滚动容器默认不响应；
+     * 这里把纵向增量转成 scrollLeft，让滚轮能直接翻看被裁掉的附件卡片。
+     * 已经滚到两端时不再拦截，把事件交还给页面纵向滚动。
+     */
+    function handleAttachmentsWheel(event: WheelEvent): void {
+        const container = event.currentTarget as HTMLElement
+        const maxScrollLeft = container.scrollWidth - container.clientWidth
+
+        if (maxScrollLeft <= 0) {
+            return
+        }
+
+        const delta = event.deltaY || event.deltaX
+
+        if (!delta) {
+            return
+        }
+
+        const atStart = container.scrollLeft <= 0
+        const atEnd = container.scrollLeft >= maxScrollLeft - 1
+
+        if ((delta < 0 && atStart) || (delta > 0 && atEnd)) {
+            return
+        }
+
+        event.preventDefault()
+
+        container.scrollLeft += delta
+    }
+
     async function handleDrop(event: DragEvent): Promise<void> {
         isDragOver.value = false
 
+        // 本地形态的路径获取由顶层接收器负责：这里不能阻止默认行为，
+        // 否则 drop 在 iframe 内被吃掉，顶层拿不到真实路径。
         if (!isCloud.value) {
             return
         }
+
+        event.preventDefault()
 
         const files = Array.from(event.dataTransfer?.files || [])
 
@@ -844,6 +899,40 @@
             showToast(error instanceof Error ? error.message : '上传失败', 'error')
         } finally {
             uploadingFiles.value = false
+        }
+    }
+
+    /**
+     * 粘贴图片：Ctrl+V 剪贴板里的图片是内存 Blob，没有磁盘路径。
+     *
+     * 先落盘到本地服务 data/paste/，再按 local_file 附件并入待发送列表，
+     * 与拖入文件走同一套渲染与读取链路。非图片内容不拦截，交给浏览器默认行为。
+     */
+    async function handlePaste(event: ClipboardEvent): Promise<void> {
+        if (!isNexoraCode.value) {
+            return
+        }
+
+        const images = readClipboardImages(event)
+
+        if (!images.length) {
+            return
+        }
+
+        event.preventDefault()
+
+        try {
+            const uploaded: AttachmentInput[] = []
+
+            for (const image of images) {
+                uploaded.push(await uploadClipboardImage(image))
+            }
+
+            emit('files-uploaded', uploaded)
+
+            showToast(`已附加 ${uploaded.length} 张图片`, 'success')
+        } catch (error) {
+            showToast(error instanceof Error ? error.message : '粘贴图片失败', 'error')
         }
     }
 
@@ -1021,24 +1110,37 @@
         line-height: 1;
     }
 
-    /* 待发送附件条(复用全局 upload-preview-card 卡片式样式,对齐原版 filePreviewArea) */
+    /* 待发送附件条(复用全局 upload-preview-card 卡片式样式,对齐原版 filePreviewArea)
+       宽度与 #inputWrapper .input-container 同轴同宽,卡片左对齐、单行横向排列;
+       超出宽度走横向滚动,不再换行堆叠(换行会把输入坞顶高,挤压消息区)。
+       不能用 fit-content + margin-left:auto —— 卡片数增加时容器变宽再被右推,会形成错位阶梯 */
     .input-attachments {
         display: flex;
-        width: fit-content;
-        max-width: calc(100% - 80px);
-        margin: 0 40px 0 auto;
+        width: min(100%, var(--input-container-max-width, 800px));
+        max-width: var(--input-container-max-width, 800px);
+        margin: 0 auto;
         box-sizing: border-box;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        justify-content: flex-start;
         gap: 10px;
         padding: 8px 0;
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
         background: transparent;
         border: 0;
     }
 
+    /* 卡片在横向滚动条内不收缩,宽度由自身 min(340px, 100%) 决定 */
+    .input-attachments .upload-preview-card {
+        flex: 0 0 auto;
+    }
+
     @media (max-width: 980px) {
         .input-attachments {
-            max-width: calc(100% - 32px);
-            margin-right: 16px;
+            width: 100%;
+            max-width: 100%;
         }
     }
 

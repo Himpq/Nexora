@@ -17,3 +17,14 @@ html.theme-switching *::before,
 html.theme-switching *::after {
     transition: none !important;
 }
+
+/* ========== 分界线拖拽中:全局保持列宽光标并禁止选中 ========== */
+body.subagent-split-resizing {
+    cursor: col-resize;
+    user-select: none;
+}
+
+body.subagent-split-resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
+}

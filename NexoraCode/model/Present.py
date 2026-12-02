@@ -13,6 +13,7 @@ NexoraCode.model.Present — 工具结果 Markdown 呈现
 
 from __future__ import annotations
 
+import json
 import os
 from typing import Any
 
@@ -66,6 +67,10 @@ def present_tool_result(detail: Any) -> str:
     if isinstance(matches, list):
         return _present_matches(matches, detail)
 
+    # 图片读取只返回元信息，二进制由 model/ImageInputs 负责，绝不写进工具文本。
+    if str(detail.get("content_type") or "").strip().lower() == "image":
+        return _present_image_read(detail)
+
     # 文件读取 / 文件修改走云端同款结构化呈现（前端依赖 ## 标题与 - Field 解析）。
     if _is_file_read_detail(detail):
         return _present_file_read(detail)
@@ -76,11 +81,39 @@ def present_tool_result(detail: Any) -> str:
     if _is_file_probe_detail(detail):
         return _present_file_probe(detail)
 
+    # 浏览器工具：脚本返回值与页面操作信息要单独呈现，
+    # 否则 _present_fields 会跳过 result/dom 等嵌套结构，前端只剩 page_id。
+    if _is_browser_detail(detail):
+        return _present_browser(detail)
+
     # 命令执行走云端同款结构（前端按 ## Shell Command 标题解析 exit/command 摘要）。
     if detail.get("stdout") is not None or detail.get("stderr") is not None or detail.get("returncode") is not None:
         return _present_shell_exec(detail)
 
+    # 子代理派发结果：前端要从结果里解析 conversation_id 绑定进度面板，
+    # 必须输出 JSON，不能走 _present_fields 的 key: value 文本行。
+    if _is_subagent_detail(detail):
+        return json.dumps(detail, ensure_ascii=False)
+
+    # 子代理列表/状态：children 与 recent 都是嵌套结构，_present_fields 会整体跳过，
+    # 模型只能看到 running/message_count 这类标量，等于拿不到子代理清单。
+    if _is_subagent_list_detail(detail):
+        return json.dumps(detail, ensure_ascii=False)
+
     return _present_fields(detail)
+
+
+def _is_subagent_detail(detail: dict) -> bool:
+    """子代理派发结果判定：带 conversation_id 且同时有 name（区别于其他工具的会话字段）。"""
+    return bool(
+        str(detail.get("conversation_id") or "").strip()
+        and str(detail.get("name") or "").strip()
+    )
+
+
+def _is_subagent_list_detail(detail: dict) -> bool:
+    """子代理列表/状态判定：带 children 列表，或带 recent 列表。"""
+    return isinstance(detail.get("children"), list) or isinstance(detail.get("recent"), list)
 
 
 def _is_file_read_detail(detail: dict) -> bool:
@@ -190,6 +223,47 @@ def _extract_file_label(detail: dict) -> str:
     return str(detail.get("path") or detail.get("file") or "(unknown)")
 
 
+def _present_image_read(detail: dict) -> str:
+    """图片读取结果：只呈现元信息，正文由独立的 user 图片消息承载。"""
+
+    success = detail.get("success", True) is not False and not detail.get("error")
+    file_label = _extract_file_label(detail)
+    lines = [
+        "## Image Read" if success else "## Image Read Failed",
+        "",
+        f"- File: `{file_label}`",
+    ]
+
+    if detail.get("mime"):
+        lines.append(f"- MIME: `{detail.get('mime')}`")
+
+    if detail.get("size") is not None:
+        lines.append(f"- Size: {detail.get('size')} bytes")
+
+    width = detail.get("width")
+    height = detail.get("height")
+
+    if width is not None and height is not None:
+        lines.append(f"- Dimensions: {width} x {height}")
+
+    if detail.get("sha256"):
+        lines.append(f"- SHA256: `{detail.get('sha256')}`")
+
+    if detail.get("image_attached"):
+        lines.append("- Image Input: attached")
+
+    if detail.get("message"):
+        lines.append(f"- Note: {detail.get('message')}")
+
+    if not success:
+        lines.extend([
+            "",
+            f"- Reason: {detail.get('message') or detail.get('error') or 'unknown error'}",
+        ])
+
+    return "\n".join(lines).strip()
+
+
 def _present_file_read(detail: dict) -> str:
     """云端 _render_file_read 同款：标题 + 元信息 + 截断正文，前端据此解析。"""
     success = detail.get("success", True) is not False and not detail.get("error")
@@ -238,6 +312,78 @@ def _present_file_read(detail: dict) -> str:
         _fenced_text(detail.get("content", ""), language=_language_for_path(file_label), limit=FILE_READ_CONTENT_LIMIT),
     ])
     return "\n".join(lines).strip()
+
+
+def _is_browser_detail(detail: dict) -> bool:
+    """浏览器工具判定：带 page_id，且带页面快照特征或错误信息。
+
+    错误返回只有 page_id + error，也要走统一标题，
+    否则会落到 _present_fields 输出零散的 key: value 行。
+    """
+    if detail.get("page_id") is None:
+        return False
+
+    return any(
+        key in detail
+        for key in ("url", "title", "nodes", "content", "result", "dom", "error")
+    )
+
+
+def _present_browser(detail: dict) -> str:
+    """浏览器工具结果：页面信息 + 脚本返回值 + 操作后快照。
+
+    脚本返回值是 browser_page_eval 的核心产出，必须完整呈现；
+    页面快照只给标题/URL/节点数摘要，避免整段 DOM 文本淹没返回值。
+    """
+    page_id = detail.get("page_id")
+    has_error = bool(detail.get("error"))
+    snapshot = detail.get("dom") if isinstance(detail.get("dom"), dict) else detail
+    title = str(snapshot.get("title") or "").strip()
+    url = str(snapshot.get("url") or "").strip()
+    nodes = snapshot.get("nodes")
+    lines = [
+        "## Browser Page Failed" if has_error else "## Browser Page Completed",
+        "",
+        f"- Page ID: `{page_id}`",
+    ]
+
+    if title:
+        lines.append(f"- Title: {title}")
+
+    if url:
+        lines.append(f"- URL: `{url}`")
+
+    if isinstance(nodes, list):
+        lines.append(f"- Nodes: {len(nodes)}")
+
+    if has_error:
+        lines.extend(["", f"- Reason: {detail.get('error')}"])
+        return "\n".join(lines).strip()
+
+    # 脚本返回值：字符串原样，其余结构走 JSON，前端按脚本输出块渲染。
+    if "result" in detail:
+        lines.extend(["", "### Script Result", ""])
+        lines.append(_fenced_script_result(detail.get("result")))
+
+    return "\n".join(lines).strip()
+
+
+def _fenced_script_result(value: Any) -> str:
+    """脚本返回值转代码围栏：字符串直接放，其余 JSON 化。"""
+    if isinstance(value, str):
+        text = value
+    else:
+        text = json.dumps(value, ensure_ascii=False, indent=2)
+
+    if not text.strip():
+        return "```text\n(empty)\n```"
+
+    limit = 8000
+
+    if len(text) > limit:
+        text = f"{text[:limit]}...(共 {len(text)} 字符，已截断)"
+
+    return f"```json\n{text}\n```" if not isinstance(value, str) else f"```text\n{text}\n```"
 
 
 def _present_file_patch(detail: dict) -> str:

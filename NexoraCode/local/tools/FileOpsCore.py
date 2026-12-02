@@ -601,6 +601,24 @@ def build_preview_diff(path: Path, original: str, new_content: str) -> str:
     ))
 
 
+def count_diff_lines(diff_text: str) -> dict:
+    """统计 unified diff 的增删行数，跳过 `+++` / `---` 文件头。"""
+
+    added_lines = 0
+    removed_lines = 0
+
+    for line in str(diff_text or "").splitlines():
+        if line.startswith("+++") or line.startswith("---"):
+            continue
+
+        if line.startswith("+"):
+            added_lines += 1
+        elif line.startswith("-"):
+            removed_lines += 1
+
+    return {"added_lines": added_lines, "removed_lines": removed_lines}
+
+
 def _cleanup_patch_previews(now: float) -> None:
     expired_ids = [
         preview_id

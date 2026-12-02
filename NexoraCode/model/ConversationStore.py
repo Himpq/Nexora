@@ -282,6 +282,46 @@ class ConversationStore:
 
     def replace_tool_result(self, conversation_id: str, tool_call_id: str, content: str) -> bool:
         """更新权限确认占位结果，批准后仍保留原工具调用的协议位置。"""
+
+        return self._replace_tool_result(conversation_id, tool_call_id, content)
+
+    def replace_tool_result_with_images(
+        self,
+        conversation_id: str,
+        tool_call_id: str,
+        content: str,
+        image_inputs: list[dict] | None,
+    ) -> bool:
+        """写回工具结果并登记图片元信息；空列表表示该工具没有产生图片。"""
+
+        return self._replace_tool_result(
+            conversation_id,
+            tool_call_id,
+            content,
+            image_inputs=image_inputs,
+            replace_images=True,
+        )
+
+    def fail_tool_image_input(self, conversation_id: str, tool_call_id: str, content: str) -> bool:
+        """图片发送失败：写回错误并移除该工具结果的图片元信息。"""
+
+        return self._replace_tool_result(
+            conversation_id,
+            tool_call_id,
+            content,
+            remove_images=True,
+        )
+
+    def _replace_tool_result(
+        self,
+        conversation_id: str,
+        tool_call_id: str,
+        content: str,
+        *,
+        image_inputs: list[dict] | None = None,
+        replace_images: bool = False,
+        remove_images: bool = False,
+    ) -> bool:
         clean_call_id = str(tool_call_id or "").strip()
 
         if not clean_call_id:
@@ -295,22 +335,67 @@ class ConversationStore:
 
             for message in reversed(conversation.get("messages") or []):
                 if (
-                    str(message.get("role") or "") == "tool"
-                    and str(message.get("tool_call_id") or "") == clean_call_id
+                    str(message.get("role") or "") != "tool"
+                    or str(message.get("tool_call_id") or "") != clean_call_id
                 ):
-                    updated_at = time.time()
-                    message["content"] = str(content or "")
-                    message["timestamp"] = updated_at
-                    conversation["updated_at"] = updated_at
-                    self._save_conversation(conversation)
+                    continue
 
-                    index = self._load_index()
-                    meta = index.setdefault(str(conversation_id), {})
-                    meta["updated_at"] = updated_at
-                    self._save_index(index)
-                    return True
+                self._apply_tool_message_update(
+                    message,
+                    content,
+                    image_inputs=image_inputs,
+                    replace_images=replace_images,
+                    remove_images=remove_images,
+                )
+
+                updated_at = time.time()
+                message["timestamp"] = updated_at
+                conversation["updated_at"] = updated_at
+                self._save_conversation(conversation)
+
+                index = self._load_index()
+                meta = index.setdefault(str(conversation_id), {})
+                meta["updated_at"] = updated_at
+                self._save_index(index)
+                return True
 
             return False
+
+    @staticmethod
+    def _apply_tool_message_update(
+        message: dict,
+        content: str,
+        *,
+        image_inputs: list[dict] | None,
+        replace_images: bool,
+        remove_images: bool,
+    ) -> None:
+        message["content"] = str(content or "")
+
+        if not replace_images and not remove_images:
+            return
+
+        metadata = message.get("metadata")
+        metadata = dict(metadata) if isinstance(metadata, dict) else {}
+
+        if remove_images:
+            metadata.pop("image_inputs", None)
+        elif replace_images:
+            clean_inputs = [
+                dict(item)
+                for item in (image_inputs or [])
+                if isinstance(item, dict)
+            ]
+
+            if clean_inputs:
+                metadata["image_inputs"] = clean_inputs
+            else:
+                metadata.pop("image_inputs", None)
+
+        if metadata:
+            message["metadata"] = metadata
+        else:
+            message.pop("metadata", None)
 
     def repair_dangling_tool_calls(self, conversation_id: str) -> int:
         """补齐历史里悬空的工具调用结果，返回修补条数。
@@ -505,6 +590,40 @@ class ConversationStore:
             self._save_conversation(conversation)
 
             return dict(settings)
+
+    def update_metadata(self, conversation_id: str, patch: dict) -> dict:
+        """合并写入会话 metadata，返回写入后的完整 metadata。
+
+        子代理归属（metadata.subagent）与完成标记都靠这里落盘：
+        创建时写归属，子代理任务跑完后把 finished 置真。
+        与 save_settings 不同，这里不限制字段：metadata 本身就是自由扩展区，
+        但只做一层浅合并，调用方要改嵌套字段需自己取出来改完再整体传回。
+        """
+
+        if not isinstance(patch, dict):
+            raise ValueError("会话 metadata 必须是对象")
+
+        with self._lock:
+            conversation = self.get(conversation_id)
+
+            if conversation is None:
+                raise ValueError("本地会话不存在")
+
+            metadata = conversation.get("metadata")
+
+            if not isinstance(metadata, dict):
+                metadata = {}
+
+            metadata.update(patch)
+            conversation["metadata"] = metadata
+            self._save_conversation(conversation)
+
+            index = self._load_index()
+            meta = index.setdefault(conversation_id, {})
+            meta["metadata"] = dict(metadata)
+            self._save_index(index)
+
+            return dict(metadata)
 
     def ensure_settings(self, conversation_id: str, defaults: dict) -> dict:
         """老会话惰性补齐设置：没有 settings 段时用给定默认值填一次并落盘。

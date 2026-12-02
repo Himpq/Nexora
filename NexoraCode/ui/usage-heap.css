@@ -1,0 +1,279 @@
+/*
+ * usage-heap.css — 设置页 Token 用量格子图
+ *
+ * 一列 = 一周 = 7 格，格子从底部往上排列（底部为周一）。
+ * 按周模式连续堆叠表示整周用量，按日模式每格单独上色表示当天用量。
+ * 格子尺寸只由列宽决定，两种模式完全一致。
+ */
+
+/* ==================== 卡片外壳 ==================== */
+
+.usage-heap-card {
+    margin-bottom: 20px;
+    padding: 18px 20px 16px;
+    border: 1px solid var(--border-light);
+    border-radius: 10px;
+    background: var(--bg-surface);
+}
+
+.usage-heap-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 14px;
+}
+
+.usage-heap-head h2 {
+    margin: 0 0 4px;
+    color: var(--text-main);
+    font-size: var(--settings-font-section);
+    font-weight: var(--settings-weight-semibold);
+}
+
+.usage-heap-head .permission-note {
+    margin: 0;
+}
+
+.usage-heap-actions {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 8px;
+}
+
+/* 粒度切换：分段控件，与设置页其它分段按钮同一套观感 */
+.usage-heap-modes {
+    display: flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--border-light);
+    border-radius: 7px;
+    background: var(--bg-input);
+}
+
+.usage-heap-mode-btn {
+    padding: 5px 12px;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--settings-font-meta);
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.usage-heap-mode-btn:hover {
+    color: var(--text-main);
+}
+
+.usage-heap-mode-btn.is-active {
+    background: var(--bg-surface);
+    color: var(--text-main);
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.usage-heap-empty {
+    padding: 24px 0;
+    color: var(--text-secondary);
+    font-size: var(--settings-font-meta);
+    text-align: center;
+}
+
+/* ==================== 图表主体 ==================== */
+
+/*
+ * 格子尺寸固定（由 JS 写入 --nc-cell 等变量），不随容器宽度缩放。
+ * 容器放不下时由 JS 裁掉较早的日期，保证格子始终是同一个大小。
+ * 不做横向滚动：可见列数已经按宽度算好，正好铺满。
+ */
+.usage-heap-body {
+    padding-bottom: 2px;
+}
+
+.usage-heap-chart {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--nc-column-gap);
+    width: 100%;
+}
+
+/* 一列 = 一周：column-reverse 让第一个格子贴底，即周一在最下方 */
+.usage-heap-week {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column-reverse;
+    gap: var(--nc-cell-gap);
+    cursor: default;
+    border-radius: 3px;
+}
+
+/* 格子固定边长，保证两种模式、任意窗口宽度下大小完全一致 */
+.usage-heap-block {
+    width: var(--nc-cell);
+    height: var(--nc-cell);
+    border-radius: 2px;
+    background: transparent;
+    transition: box-shadow 0.1s ease;
+}
+
+/* 无用量：浅色占位，保证每列等高、月份标签能对齐 */
+.usage-heap-block.is-empty {
+    background: var(--bg-input);
+    opacity: 0.45;
+}
+
+/*
+ * 今天标记：按日模式标在单格上，按周模式标在整列上（一列代表一周）。
+ * 用描边而不是动画，避免整张图持续闪动分散注意力。
+ */
+.usage-heap-block.is-today {
+    box-shadow: inset 0 0 0 1px rgba(91, 141, 239, 0.9);
+}
+
+.usage-heap-block.is-today.is-empty {
+    background: rgba(91, 141, 239, 0.14);
+    opacity: 1;
+}
+
+.usage-heap-week.is-today {
+    box-shadow: 0 0 0 1px rgba(91, 141, 239, 0.55);
+}
+
+/* ==================== hover 高亮 ==================== */
+
+/* 按周：整列 7 格一起浅高亮，方便看出这一周的范围 */
+.usage-heap-chart.is-week .usage-heap-week.is-hover .usage-heap-block {
+    box-shadow: 0 0 0 1px rgba(91, 141, 239, 0.55);
+}
+
+/* 按日：只高亮当前这一格 */
+.usage-heap-chart.is-day .usage-heap-block.is-hover {
+    box-shadow: 0 0 0 1px rgba(91, 141, 239, 0.75);
+}
+
+/* 颜色档位：1 最浅 → 4 最深 */
+.usage-heap-block.level-1 {
+    background: rgba(91, 141, 239, 0.3);
+}
+
+.usage-heap-block.level-2 {
+    background: rgba(91, 141, 239, 0.52);
+}
+
+.usage-heap-block.level-3 {
+    background: rgba(91, 141, 239, 0.76);
+}
+
+.usage-heap-block.level-4 {
+    background: rgba(91, 141, 239, 1);
+}
+
+/* ==================== 月份标签 ==================== */
+
+.usage-heap-months {
+    position: relative;
+    height: 18px;
+    margin-top: 8px;
+}
+
+.usage-heap-month {
+    position: absolute;
+    top: 0;
+    color: var(--text-secondary);
+    font-size: 11px;
+    white-space: nowrap;
+    opacity: 0.8;
+}
+
+/* ==================== 指标卡 ==================== */
+
+.usage-heap-metrics {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 16px;
+}
+
+.usage-heap-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-light);
+    border-radius: 8px;
+    background: var(--bg-panel);
+}
+
+.usage-heap-metric-label {
+    color: var(--text-secondary);
+    font-size: var(--settings-font-meta);
+}
+
+.usage-heap-metric-value {
+    color: var(--text-main);
+    font-size: 18px;
+    font-weight: var(--settings-weight-semibold);
+    line-height: 1.2;
+}
+
+.usage-heap-metric-note {
+    color: var(--text-secondary);
+    font-size: 11px;
+    opacity: 0.8;
+}
+
+/* ==================== 点击标签 ==================== */
+
+/*
+ * 用 fixed 定位挂在 body 上，不受卡片 overflow 裁切。
+ * 必须显式声明 [hidden] 的 display：类选择器的 display:flex 优先级高于
+ * 浏览器默认的 [hidden]{display:none}，否则 tip.hidden = true 不会隐藏。
+ */
+.usage-heap-tip {
+    position: fixed;
+    z-index: 9000;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 7px 10px;
+    border: 1px solid var(--border-light);
+    border-radius: 7px;
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-popover);
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.usage-heap-tip[hidden] {
+    display: none;
+}
+
+.usage-heap-tip-range {
+    color: var(--text-secondary);
+    font-size: 11px;
+}
+
+.usage-heap-tip b {
+    color: var(--text-main);
+    font-size: 13px;
+    font-weight: var(--settings-weight-semibold);
+}
+
+/* ==================== 暗色主题 ==================== */
+
+[data-theme="dark"] .usage-heap-card {
+    background: var(--bg-panel);
+}
+
+[data-theme="dark"] .usage-heap-block.level-1 {
+    background: rgba(91, 141, 239, 0.34);
+}
+
+[data-theme="dark"] .usage-heap-block.level-2 {
+    background: rgba(91, 141, 239, 0.56);
+}
+
+[data-theme="dark"] .usage-heap-block.level-3 {
+    background: rgba(91, 141, 239, 0.8);
+}

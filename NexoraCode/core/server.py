@@ -32,6 +32,7 @@ except Exception as _ws_client_import_error:
 
 from local import build_default_executor
 from core.config import config, get_app_root, get_bundle_root
+from core.local_files import register_local_file_routes
 
 # 本地服务端口：启动时向系统申请一个空闲端口，不再固定 27700。
 # 固定端口会导致多实例互相抢占（Windows 上 Werkzeug 的 allow_reuse_address
@@ -72,6 +73,10 @@ app.template_folder = str(get_bundle_root() / "ui")
 _LOCAL_STATIC_ROOT = Path(__file__).resolve().parents[2] / "ChatDBServer" / "static"
 sock = _FlaskSock(app) if (_FlaskSock is not None and _ws_client_lib is not None) else None
 registry = build_default_executor()
+
+# 本地图片读取与剪贴板落盘：附件是磁盘路径，浏览器无法直接渲染，
+# 需要经由本地服务读出字节。路由实现见 core/local_files.py。
+register_local_file_routes(app)
 
 
 @app.after_request
@@ -948,6 +953,8 @@ def _local_agent_enabled_value() -> bool:
 @app.route("/remote-settings.js")
 @app.route("/plugins-settings.css")
 @app.route("/plugins-settings.js")
+@app.route("/usage-heap.css")
+@app.route("/usage-heap.js")
 def local_settings_asset():
     """本地设置页静态资源。"""
     name = str(request.path or "").lstrip("/")

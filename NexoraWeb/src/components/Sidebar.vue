@@ -226,7 +226,7 @@
 
             <NexoraCodeProjectsSidebar
                 v-if="nexoracode"
-                :rows="store.branchRows"
+                :rows="projectSidebarRows"
                 :current-id="store.currentId"
                 @open-chat="emit('open-chat')"
                 @new-project-chat="emit('new-project-chat', $event)"
@@ -249,7 +249,7 @@
                 @contextmenu="handleContextMenu($event, row.conversation)"
             />
 
-            <div v-if="!sidebarRows.length && !store.branchRows.length" class="sidebar-empty">
+            <div v-if="!sidebarRows.length && !projectSidebarRows.length" class="sidebar-empty">
                 暂无会话
             </div>
         </div>
@@ -466,6 +466,7 @@
     import RemoteSidebarSection from './nexoracode/RemoteSidebarSection.vue'
     import NexoraCodeProjectsSidebar from './nexoracode/NexoraCodeProjectsSidebar.vue'
     import { readNexoraCodeProject } from './nexoracode/projectConversations'
+    import { readSubagentMeta } from '@/api/subagent'
 
     const emit = defineEmits<{
         'toggle-mobile': []
@@ -512,7 +513,19 @@
             return store.branchRows
         }
 
-        return store.branchRows.filter((row) => !readNexoraCodeProject(row.conversation))
+        // 子代理会话不出现在侧边栏:它们只能通过父会话工具行的名称高亮进入只读面板
+        return store.branchRows.filter(
+            (row) => !readNexoraCodeProject(row.conversation) && !readSubagentMeta(row.conversation.metadata)
+        )
+    })
+
+    /** 项目侧栏行:同样剔除子代理会话,避免子代理混进项目列表 */
+    const projectSidebarRows = computed(() => {
+        if (!props.nexoracode) {
+            return store.branchRows
+        }
+
+        return store.branchRows.filter((row) => !readSubagentMeta(row.conversation.metadata))
     })
 
     const userMenuRef = ref<HTMLElement | null>(null)

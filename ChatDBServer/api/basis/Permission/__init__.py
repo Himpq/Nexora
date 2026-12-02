@@ -12,7 +12,9 @@ Nexora.basis.Permission — 权限与鉴权基础层
 from typing import Any, Callable, Dict, Optional
 
 from .AuthKey import (
+    DEFAULT_INFERENCE_LIMIT,
     EXPIRE_PRESETS,
+    INFERENCE_LIMIT_PERIODS,
     PERMISSION_DEFAULTS,
     PERMISSION_LABELS,
     SCOPES,
@@ -26,6 +28,7 @@ from .AuthKey import (
     list_records,
     load_index,
     mask_key,
+    normalize_inference_limit,
     normalize_key_name,
     normalize_permissions,
     normalize_record,

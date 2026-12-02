@@ -139,6 +139,24 @@
                         </div>
                     </div>
 
+                    <!-- 模型推理限额 -->
+                    <div class="auth-card">
+                        <div class="auth-card-title">模型推理限额</div>
+                        <div class="auth-quota-row">
+                            <SettingSelect v-model="detailLimitPeriod" :options="limitPeriodOptions" width="110px" />
+                            <input
+                                v-model.number="detailLimitTokens"
+                                class="gddp-input auth-quota-input"
+                                type="number"
+                                min="0"
+                                step="1000"
+                                placeholder="0 表示不限制"
+                            >
+                            <span class="auth-quota-unit">tokens</span>
+                        </div>
+                        <div class="auth-quota-usage">{{ quotaUsageText }}</div>
+                    </div>
+
                     <!-- 操作按钮 -->
                     <SettingActionRow>
                         <button class="btn-primary-outline" type="button" @click="handleSaveSettings">
@@ -197,6 +215,7 @@
     import { computed, onMounted, reactive, ref } from 'vue'
 
     import { PUBLIC_API_PERMISSIONS, fetchPublicApiKeys, generatePublicApiKey, regeneratePublicApiKey, revokePublicApiKey, savePublicApiKeySettings, type PublicApiKey } from '@/api/admin-auth'
+    import { buildInferenceLimit, describeInferenceUsage } from '@/api/papi-limits'
     import type { AdminUser } from '@/api/admin-users'
     import { listAdminUsers } from '@/api/admin-users'
     import { showConfirm } from '@/stores/confirm'
@@ -223,6 +242,15 @@
     const detailScope = ref<'owner' | 'global'>('owner')
     const detailOwner = ref('')
     const detailPermissions = reactive<Record<string, boolean>>({})
+    const detailLimitPeriod = ref<'total' | 'daily' | 'monthly'>('monthly')
+    const detailLimitTokens = ref<number | string>(0)
+
+    /** 模型推理限额周期选项 */
+    const limitPeriodOptions = [
+        { value: 'total', label: '累计' },
+        { value: 'daily', label: '每日' },
+        { value: 'monthly', label: '每月' },
+    ]
 
     /** 访问范围分段选项(GDDP SettingSegmented) */
     const scopeOptions = [
@@ -276,6 +304,11 @@
         }
 
         return options
+    })
+
+    /** 当前 Key 的模型推理用量文案 */
+    const quotaUsageText = computed(() => {
+        return describeInferenceUsage(selectedKey.value?.inference_usage, detailLimitTokens.value)
     })
 
     /** 剩余时长文案 */
@@ -397,6 +430,8 @@
         detailName.value = String(key.name || '')
         detailScope.value = (String(key.scope || 'owner') === 'global' ? 'global' : 'owner')
         detailOwner.value = String(key.owner || '')
+        detailLimitPeriod.value = key.inference_limit?.period || 'monthly'
+        detailLimitTokens.value = Number(key.inference_limit?.tokens || 0)
 
         for (const perm of permissionOptions) {
             detailPermissions[perm.key] = Boolean(key.permissions?.[perm.key] ?? true)
@@ -461,7 +496,7 @@
         }
     }
 
-    /** 保存当前 Key 设置(名称/范围/所属用户/权限) */
+    /** 保存当前 Key 设置(名称/范围/所属用户/权限/推理限额) */
     async function handleSaveSettings(): Promise<void> {
         if (!selectedKey.value) {
             return
@@ -479,6 +514,7 @@
                 scope: detailScope.value,
                 owner: detailOwner.value.trim(),
                 permissions,
+                inference_limit: buildInferenceLimit(detailLimitPeriod.value, detailLimitTokens.value),
             })
 
             showToast('Key 设置已保存', 'success')
@@ -744,6 +780,32 @@
         border: 1px solid var(--color-warning-border);
         font-size: 12.5px;
         color: var(--color-warning-text);
+        line-height: 1.5;
+    }
+
+    /* ==================== 模型推理限额 ==================== */
+
+    .auth-quota-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .auth-quota-input {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .auth-quota-unit {
+        flex: none;
+        color: var(--color-text-secondary);
+        font-size: 12px;
+    }
+
+    .auth-quota-usage {
+        margin-top: 6px;
+        color: var(--color-text-secondary);
+        font-size: 12px;
         line-height: 1.5;
     }
 </style>

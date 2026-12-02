@@ -2128,6 +2128,10 @@ body.learning-course-workspace-active .sidebar-header{
 /* ── Turn Indicator Popup ────────────────────────── */
 .turn-indicator-popup{
     position: fixed;
+    /*
+     * 相对 .main-content 定位(它带 transform,是 fixed 的包含块),
+     * 主区被右侧面板挤压时这里会自动跟着走,不需要额外偏移。
+     */
     right: 52px;
     top: 50%;
     transform: translateY(-50%);
@@ -2190,6 +2194,10 @@ body.learning-course-workspace-active .sidebar-header{
 
 .turn-indicator-panel{
     position: fixed;
+    /*
+     * 相对 .main-content 定位(它带 transform,是 fixed 的包含块),
+     * 主区被右侧面板挤压时这里会自动跟着走,不需要额外偏移。
+     */
     right: 16px;
     top: 50%;
     transform: translateY(-50%);

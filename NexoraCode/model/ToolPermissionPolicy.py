@@ -35,6 +35,7 @@ _READ_TOOL_NAMES = {
     "local_context_read",
     "local_context_search",
     "local_permission_list",
+    "local_subagent_status",
     "browser_page_open",
     "browser_page_read",
     "browser_page_list",

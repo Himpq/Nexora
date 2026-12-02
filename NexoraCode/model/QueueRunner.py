@@ -28,8 +28,14 @@ def run_queue_worker(
     body,
     normalize_messages,
     translate_event,
+    on_turn_finished=None,
 ):
-    """Execute the initial turn and every queued turn without parallel streams."""
+    """Execute the initial turn and every queued turn without parallel streams.
+
+    on_turn_finished: 队列全部跑完（正常结束）时回调一次，参数为当前会话 id。
+    取消、出错、等待授权中断都不会触发——子代理靠它写完成标记，
+    误判会让前端把「等授权」当成「已完成」。
+    """
     finished = threading.Event()
     active_conversation_id = [str(conversation_id or "").strip()]
 
@@ -88,6 +94,7 @@ def run_queue_worker(
     def start_following(item, guided=False):
         item_id = str(item.get("id") or "")
         text = str(item.get("message") or "")
+        item_attachments = item.get("attachments") if isinstance(item.get("attachments"), list) else []
         assistant_message, assistant_index = current_turn_final_assistant()
         push_chunk({
             "type": "queue_turn_end",
@@ -96,7 +103,12 @@ def run_queue_worker(
             "assistant_index": assistant_index,
         })
         queue_state()
-        return text, item_id, False, {"item_id": item_id, "message": text, "guided": guided}
+        return text, item_id, False, {
+            "item_id": item_id,
+            "message": text,
+            "guided": guided,
+            "attachments": item_attachments,
+        }
 
     def restore_after_stop(reason):
         if not active_conversation_id[0]:
@@ -152,6 +164,8 @@ def run_queue_worker(
             )
 
         current_thinking = enable_thinking
+        # 当前轮附件：首轮取请求体，后续队列轮取队列项自带的附件。
+        current_attachments = body.get("user_attachments")
         is_initial_turn = True
         pending_turn = None
         awaiting_permission = False
@@ -178,6 +192,7 @@ def run_queue_worker(
                 skip_user_message=current_skip_user,
                 enable_thinking=current_thinking,
                 queue_item_id=current_item_id,
+                attachments=current_attachments,
                 should_yield_for_guidance=(
                     lambda: bool(active_conversation_id[0])
                     and queue_store.has_pending_guidance(active_conversation_id[0])
@@ -281,6 +296,7 @@ def run_queue_worker(
                     current_message, current_item_id, current_skip_user, pending_turn = start_following(next_item, guided=guided)
                     current_is_guided = guided
                     current_thinking = next_item.get("enable_thinking")
+                    current_attachments = next_item.get("attachments") if isinstance(next_item.get("attachments"), list) else None
                     is_initial_turn = False
                     continue
 
@@ -290,6 +306,12 @@ def run_queue_worker(
 
         if active_conversation_id[0]:
             queue_state()
+
+        # 队列已跑完：这是「正常结束」的唯一出口。等授权走上面的 break（awaiting_permission
+        # 为真），取消与异常走 except，都不会到这里，所以子代理的完成标记挂在这里最准。
+        if on_turn_finished is not None and active_conversation_id[0] and not awaiting_permission:
+            on_turn_finished(active_conversation_id[0])
+
         push_chunk({"type": "done", "conversation_id": active_conversation_id[0], **({"awaiting_permission": True} if awaiting_permission else {})})
 
         if active_conversation_id[0]:

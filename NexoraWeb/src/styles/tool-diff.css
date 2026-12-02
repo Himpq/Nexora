@@ -1,0 +1,206 @@
+/*
+ * tool-diff.css — 工具结果 diff 渲染（NexoraCode 本地模式专用）
+ *
+ * 文件修改类工具在输出面板里展示绿红增删，替代原始 ```diff 文本块。
+ * 只在 NexoraCode 模式挂载，云端网页版不加载这份样式。
+ */
+
+/* ==================== 容器 ==================== */
+
+.tool-diff {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--color-border);
+    border-radius: 8px;
+    background: var(--color-bg-elevated);
+    overflow: hidden;
+    font-family: "JetBrains Mono", "Consolas", monospace;
+    font-size: 12px;
+    line-height: 1.55;
+}
+
+/* ==================== 头部：文件 + 增删 ==================== */
+
+.tool-diff-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 10px;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-bg-subtle, rgba(127, 127, 127, 0.04));
+}
+
+.tool-diff-file {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    color: var(--color-text-primary);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tool-diff-stats {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 8px;
+}
+
+.tool-diff-stat {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.tool-diff-stat-add {
+    color: #2ea043;
+}
+
+.tool-diff-stat-remove {
+    color: #cf222e;
+}
+
+/* ==================== 元信息行：hash / edits ==================== */
+
+.tool-diff-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--color-border);
+    color: var(--color-text-secondary);
+    font-size: 11px;
+}
+
+.tool-diff-meta-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.tool-diff-meta-key {
+    color: var(--color-text-tertiary, rgba(127, 127, 127, 0.8));
+}
+
+.tool-diff-hash {
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: rgba(127, 127, 127, 0.12);
+    font-family: inherit;
+    font-size: 11px;
+}
+
+.tool-diff-arrow {
+    opacity: 0.6;
+}
+
+.tool-diff-meta-preview {
+    padding: 1px 6px;
+    border-radius: 3px;
+    background: rgba(91, 141, 239, 0.14);
+    color: #5b8def;
+}
+
+/* ==================== diff 主体 ==================== */
+
+/*
+ * 不设 max-height / overflow：长 diff 交给外层 .tool-output 统一滚动，
+ * 避免卡片里再套一条滚动条。
+ */
+.tool-diff-body {
+    display: flex;
+    flex-direction: column;
+}
+
+.tool-diff-line {
+    display: flex;
+    align-items: flex-start;
+    min-height: 20px;
+    white-space: pre;
+}
+
+/*
+ * 行号列：单列显示，右对齐、固定宽度、右侧留白 + 细分隔线。
+ * 宽度按最大行号位数算。用 content-box，让 width 只约束数字本身，
+ * padding 额外占位；否则 border-box 下 padding 会吃掉数字宽度导致溢出压到 +/- 上。
+ */
+.tool-diff-gutter {
+    flex: 0 0 auto;
+    box-sizing: content-box;
+    padding: 0 8px;
+    border-right: 1px solid rgba(127, 127, 127, 0.14);
+    color: var(--color-text-tertiary, rgba(127, 127, 127, 0.7));
+    text-align: right;
+    user-select: none;
+    opacity: 0.75;
+}
+
+.tool-diff-mark {
+    flex: 0 0 14px;
+    margin-left: 2px;
+    text-align: center;
+    user-select: none;
+    opacity: 0.85;
+}
+
+.tool-diff-text {
+    flex: 1 1 auto;
+    padding: 0 10px 0 2px;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+/* ==================== 行类型配色 ==================== */
+
+.tool-diff-line.is-add {
+    background: rgba(46, 160, 67, 0.12);
+}
+
+.tool-diff-line.is-add .tool-diff-mark,
+.tool-diff-line.is-add .tool-diff-text {
+    color: #2ea043;
+}
+
+.tool-diff-line.is-remove {
+    background: rgba(207, 34, 46, 0.12);
+}
+
+.tool-diff-line.is-remove .tool-diff-mark,
+.tool-diff-line.is-remove .tool-diff-text {
+    color: #cf222e;
+}
+
+.tool-diff-line.is-hunk {
+    background: rgba(91, 141, 239, 0.08);
+}
+
+.tool-diff-line.is-hunk .tool-diff-text {
+    color: var(--color-text-secondary);
+    opacity: 0.85;
+}
+
+.tool-diff-line.is-context .tool-diff-text {
+    color: var(--color-text-secondary);
+}
+
+/* ==================== 暗色主题 ==================== */
+
+[data-theme="dark"] .tool-diff-line.is-add {
+    background: rgba(46, 160, 67, 0.18);
+}
+
+[data-theme="dark"] .tool-diff-line.is-add .tool-diff-mark,
+[data-theme="dark"] .tool-diff-line.is-add .tool-diff-text {
+    color: #56d364;
+}
+
+[data-theme="dark"] .tool-diff-line.is-remove {
+    background: rgba(207, 34, 46, 0.18);
+}
+
+[data-theme="dark"] .tool-diff-line.is-remove .tool-diff-mark,
+[data-theme="dark"] .tool-diff-line.is-remove .tool-diff-text {
+    color: #ff7b72;
+}

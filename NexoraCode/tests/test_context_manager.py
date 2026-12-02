@@ -1,5 +1,6 @@
 """隔离测试：不加载用户配置、不联网、不读取现有会话。"""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import sys
@@ -136,6 +137,57 @@ class ContextTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             retry_settings.normalize_retry_count(11)
+
+    def test_image_message_is_inserted_after_its_tool_group(self):
+        from PIL import Image
+
+        image_path = Path(self.temp.name) / "screen.png"
+        Image.new("RGB", (20, 10), (10, 20, 30)).save(image_path)
+        image_bytes = image_path.read_bytes()
+
+        self.add("user", "看看这张图")
+        self.add(
+            "assistant",
+            "",
+            tool_calls=[{
+                "id": "call_img",
+                "name": "local_file_read",
+                "arguments": {"path": str(image_path)},
+            }],
+        )
+        self.add(
+            "tool",
+            "## Image Read\n- File: `screen.png`\n- Image Input: attached",
+            tool_call_id="call_img",
+            metadata={
+                "image_inputs": [{
+                    "path": str(image_path),
+                    "mime": "image/png",
+                    "width": 20,
+                    "height": 10,
+                    "size": len(image_bytes),
+                    "sha256": hashlib.sha256(image_bytes).hexdigest(),
+                    "name": "screen.png",
+                }],
+            },
+        )
+        self.add("assistant", "已经看过")
+        self.add("user", "继续")
+
+        conversation = self.store.get(self.cid)
+        messages = self.manager.build_messages(conversation, "system")
+
+        self.assertEqual(
+            [message["role"] for message in messages],
+            ["system", "user", "assistant", "tool", "user", "assistant", "user"],
+        )
+        image_message = messages[4]
+        self.assertIsInstance(image_message["content"], list)
+        self.assertEqual(image_message["content"][0]["type"], "text")
+        self.assertEqual(image_message["content"][1]["type"], "image_url")
+        self.assertTrue(
+            image_message["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+        )
 
     def tearDown(self):
         for name in set(sys.modules) - set(self.saved_modules):

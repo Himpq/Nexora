@@ -28,6 +28,7 @@ from local.PathGuard import grant_temporary_permission
 from .Provider import ProviderClient, load_provider, load_providers
 from .ConversationStore import ConversationStore
 from .AgentLoop import AgentLoop, VISUAL_OUTPUT_GUIDANCE
+from .ImageInputs import build_tool_image_result, get_default_materializer
 from .StreamRuntime import (
     append_chunk_to_conversation,
     broadcast_conversation_changed,
@@ -51,6 +52,7 @@ from .ToolPermissionPolicy import (
     take_pending_tool_action,
 )
 from .turn_injection import collapse_context_injection_steps, is_injection_message, plan_injection
+from .TokenUsageService import TokenUsageService
 
 
 _LOGGER = logging.getLogger(__name__)
@@ -197,6 +199,11 @@ def _build_system_prompt(conversation: dict | None) -> str:
         project = metadata.get("nexoracode_project") if isinstance(metadata.get("nexoracode_project"), dict) else {}
 
     project_path = str(project.get("path") or "").strip()
+    subagent = {}
+
+    if isinstance(conversation, dict):
+        metadata = conversation.get("metadata") if isinstance(conversation.get("metadata"), dict) else {}
+        subagent = metadata.get("subagent") if isinstance(metadata.get("subagent"), dict) else {}
 
     if project_path:
         lines.extend([
@@ -207,6 +214,15 @@ def _build_system_prompt(conversation: dict | None) -> str:
         ])
     else:
         lines.append("需要访问本地路径时，系统会自动向用户发起授权询问，无需额外调用权限工具。")
+
+    # 子代理看不到父代理与用户的对话，任务描述里的相对路径只能靠它自己拼。
+    # 不提示的话它会把「local/tools」当成项目根下的目录，实际在 NexoraCode/local/tools。
+    if subagent:
+        lines.extend([
+            "你是被父代理派发的子代理，看不到父代理与用户的对话，只能依据任务描述执行。",
+            "任务描述里的路径可能写成相对形式（如 local/tools）。项目根不等于子目录，"
+            "拼接前先用 local_file_list 确认项目根下有哪些目录，不要直接假设相对路径就是项目根下的路径。",
+        ])
 
     # 注意：head 必须恒定。AGENTS.md 与自定义提示词都属于「用户随时可改」的内容，
     # 一旦拼进 head，用户改一次设置就会让已缓存的整段前缀失效。它们改由
@@ -710,6 +726,21 @@ def _translate_event(event: dict) -> dict:
     return event
 
 
+def _mark_subagent_finished(conversation_id: str) -> None:
+    """子代理会话的队列跑完后写完成标记；普通会话直接返回。
+
+    前端进度面板靠 metadata.subagent.finished 判断「执行中/已完成」，
+    没这个标记会一直轮询下去。
+    """
+
+    from .SubagentService import SubagentService
+
+    try:
+        SubagentService().mark_finished(conversation_id)
+    except Exception:
+        _LOGGER.exception("[LocalAgent] mark_subagent_finished_failed conversation=%s", conversation_id)
+
+
 def _stream_worker_factory(body: dict):
     """构建 StreamRuntime 的 worker 回调：后台线程驱动 AgentLoop，chunks 写入 session。
 
@@ -779,6 +810,7 @@ def _stream_worker_factory(body: dict):
             body=body,
             normalize_messages=_normalize_history_messages,
             translate_event=_translate_event,
+            on_turn_finished=_mark_subagent_finished,
         )
 
     return _worker
@@ -1219,14 +1251,14 @@ def _execute_resumed_tool(
     tool_name: str,
     arguments: dict,
     project_root: str,
-) -> tuple[bool, str]:
-    """授权后续跑时直接执行被阻断的工具调用，返回 (是否成功, 结果文本)。
+) -> tuple[bool, str, list[dict]]:
+    """授权后续跑时直接执行被阻断的工具调用，返回 (是否成功, 结果文本, 图片元信息)。
 
     以 permission_mode="full" 执行：用户已经在授权卡片上明确允许了这次访问，
     再走一遍审批只会重复弹卡。参数取自服务端登记，浏览器无法注入。
     """
     if not tool_name:
-        return False, ""
+        return False, "", []
 
     executor = _EXECUTOR if _EXECUTOR is not None else build_default_executor()
 
@@ -1247,7 +1279,7 @@ def _execute_resumed_tool(
             conversation_id,
             tool_name,
         )
-        return False, ""
+        return False, "", []
 
     detail = execution.get("result") if isinstance(execution.get("result"), dict) else execution
     success = bool(execution.get("success", False))
@@ -1259,11 +1291,20 @@ def _execute_resumed_tool(
             tool_name,
             str(execution.get("error") or detail.get("error") or "unknown"),
         )
-        return False, ""
+        return False, "", []
 
-    from .Present import present_tool_result
+    image_result = build_tool_image_result(detail, get_default_materializer())
 
-    return True, present_tool_result(detail)
+    if not image_result["success"]:
+        _LOGGER.error(
+            "[LocalAgent] resume_tool_image_failed conversation=%s tool=%s error=%s",
+            conversation_id,
+            tool_name,
+            image_result["content"],
+        )
+        return False, "", []
+
+    return True, image_result["content"], image_result["image_inputs"]
 
 
 def _resolve_resume_model_name(conversation: dict) -> str:
@@ -1402,7 +1443,7 @@ def _resume_after_permission_grant(conversation_id: str, granted_path: str) -> d
     project_root = str(pending.get("project_root") or "").strip()
 
     # 第一步：直接执行被阻断的工具调用，把真实结果替换掉占位消息。
-    executed, tool_content = _execute_resumed_tool(
+    executed, tool_content, image_inputs = _execute_resumed_tool(
         conversation_id, tool_name, arguments, project_root
     )
 
@@ -1414,7 +1455,12 @@ def _resume_after_permission_grant(conversation_id: str, granted_path: str) -> d
         )
         return {"started": False, "message": "工具重新执行失败，请手动重试"}
 
-    ConversationStore().replace_tool_result(conversation_id, tool_call_id, tool_content)
+    ConversationStore().replace_tool_result_with_images(
+        conversation_id,
+        tool_call_id,
+        tool_content,
+        image_inputs,
+    )
     print(f"[LocalAgent] resume tool executed conversation={conversation_id} tool={tool_name} "
           f"call_id={tool_call_id} content_chars={len(tool_content)}")
 
@@ -1470,6 +1516,15 @@ def local_agent_auto_approval_events():
     return jsonify({"success": True, "events": list_auto_approval_events()})
 
 
+@_local_bp.route("/api/local/usage/daily", methods=["GET"])
+def local_usage_daily():
+    """设置页 Token 日历热力图：按天聚合本地会话的模型用量。"""
+    conversations_dir = get_app_root() / "data" / "conversations"
+    summary = TokenUsageService(str(conversations_dir)).daily_totals()
+
+    return jsonify({"success": True, "days": summary["days"], "total": summary["total"]})
+
+
 @_local_bp.route("/api/agent/tool-permission/resolve", methods=["POST"])
 def local_agent_resolve_tool_permission():
     """对确认卡绑定的原始工具调用执行一次性批准或拒绝。"""
@@ -1504,6 +1559,7 @@ def local_agent_resolve_tool_permission():
     allowed = decision == "allow"
     mode = get_permission_settings(conversation_id)["mode"]
     execution_success = False
+    image_inputs: list[dict] = []
 
     if allowed and mode not in PERMISSION_MODES:
         tool_content = "操作未执行：当前权限模式配置无效。"
@@ -1534,10 +1590,16 @@ def local_agent_resolve_tool_permission():
             detail = execution.get("result") if isinstance(execution.get("result"), dict) else execution
 
             if execution_success:
-                from .Present import present_tool_result
+                image_result = build_tool_image_result(detail, get_default_materializer())
 
-                tool_content = present_tool_result(detail)
-                message_text = "本次工具操作已执行。"
+                if image_result["success"]:
+                    tool_content = image_result["content"]
+                    image_inputs = image_result["image_inputs"]
+                    message_text = "本次工具操作已执行。"
+                else:
+                    execution_success = False
+                    tool_content = image_result["content"]
+                    message_text = "本次操作已确认，但工具执行失败。"
             else:
                 tool_content = str(execution.get("error") or detail.get("error") or "工具执行失败")
                 message_text = "本次操作已确认，但工具执行失败。"
@@ -1555,7 +1617,12 @@ def local_agent_resolve_tool_permission():
         tool_success=execution_success,
     )
 
-    appended = store.replace_tool_result(conversation_id, pending["tool_call_id"], tool_content)
+    appended = store.replace_tool_result_with_images(
+        conversation_id,
+        pending["tool_call_id"],
+        tool_content,
+        image_inputs,
+    )
 
     if not appended:
         failure = {"success": False, "message": "工具结果未能写入本地会话"}

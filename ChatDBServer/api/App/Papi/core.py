@@ -12,6 +12,7 @@ from functools import wraps
 from App.Utils import append_log_text, log_event
 from .admin_keys import resolve_public_api_key_auth
 from basis.Model.Provider.base import append_stream_delta, reconcile_stream_snapshot
+from basis.TokenUsage import check_key_inference_quota, is_inference_generation_path
 
 
 def _resolve_server_module():
@@ -43,6 +44,22 @@ def require_papi_key(f):
             message = str((auth or {}).get('message') or 'Invalid or missing API Key: authentication failed')
             return jsonify({'success': False, 'message': message}), status_code
         request.environ['papi.auth'] = auth
+
+        # 模型推理限额：达到 Key 的周期上限后拒绝实际推理请求，只读接口与其他 PAPI 能力不受影响。
+        if (
+            str(auth.get('required_permission') or '') == 'model_inference'
+            and is_inference_generation_path(request.path)
+        ):
+            quota = check_key_inference_quota(auth.get('key'))
+
+            if not bool(quota.get('allowed')):
+                return jsonify({
+                    'success': False,
+                    'message': str(quota.get('message') or 'API Key inference quota exhausted'),
+                    'code': str(quota.get('code') or 'inference_quota_exceeded'),
+                    'inference_usage': quota.get('usage') or {},
+                }), int(quota.get('status') or 403)
+
         return f(*args, **kwargs)
     return decorated_function
 

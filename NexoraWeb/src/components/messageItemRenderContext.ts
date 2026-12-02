@@ -56,6 +56,12 @@ export interface ToolRenderItem {
     generatedImageGallery?: GeneratedImageGalleryData
     /** Workspace 草稿工具:内联小卡片视图(参数流式呈现,替代折叠工具行) */
     draft?: DraftCallView
+    /** 子代理工具行:被派发的子代理会话 id(非空时标题渲染为可点击的名称高亮) */
+    subagentConversationId?: string
+    /** 子代理工具行:父代理设置的子代理名称 */
+    subagentName?: string
+    /** NexoraCode:文件修改类工具的结果 markdown 原文(含元信息与 ```diff 围栏)，前端渲染成 diff 卡片 */
+    diffText?: string
 }
 
 /** 交互问题渲染项:等待/已回答的 question 卡片 */
@@ -115,6 +121,9 @@ export interface MessageItemRenderContext {
 
     handleKnowledgeReference: (reference: KnowledgeReference) => void
     emitOpenImage: (url: string) => void
+
+    /** 打开子代理只读进度面板(点击子代理工具行的名称高亮) */
+    openSubagentPanel: (conversationId: string, name: string) => void
 }
 
 export const MESSAGE_ITEM_RENDER_KEY: InjectionKey<MessageItemRenderContext> =

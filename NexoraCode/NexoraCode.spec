@@ -9,7 +9,7 @@ from PyInstaller.utils.hooks import collect_all
 #   不再跨项目引用 ..\ChatDBServer，打包环境无该目录会导致构建失败。
 datas = [('asset_manifest.json', '.'), ('ui', 'ui'), ('plugins', 'plugins')]
 binaries = []
-hiddenimports = ['webview.platforms.winforms', 'webview.platforms.edgechromium', 'local.tools.ShellTool', 'local.tools.FileTool', 'local.tools.BrowserCore', 'local.tools.BrowserTool', 'local.tools.ImageSearchTool', 'tools.imgspd', 'tools.imgspd.bing', 'tools.imgspd.bing_common', 'tools.imgspd.crawlee_bing', 'tools.imgspd.mediawiki', 'tools.imgspd.models', 'tools.imgspd.anti_spider', 'tiktoken', 'tiktoken_ext', 'tiktoken_ext.openai_public']
+hiddenimports = ['webview.platforms.winforms', 'webview.platforms.edgechromium', 'local.tools.ShellTool', 'local.tools.FileTool', 'local.tools.BrowserCore', 'local.tools.BrowserTool', 'local.tools.ImageSearchTool', 'tools.imgspd', 'tools.imgspd.bing', 'tools.imgspd.bing_common', 'tools.imgspd.crawlee_bing', 'tools.imgspd.mediawiki', 'tools.imgspd.models', 'tools.imgspd.anti_spider', 'tiktoken', 'tiktoken_ext', 'tiktoken_ext.openai_public', 'PIL', 'PIL.Image', 'PIL.ImageOps', 'PIL.PngImagePlugin', 'PIL.JpegImagePlugin', 'PIL.GifImagePlugin', 'PIL.BmpImagePlugin', 'PIL.TiffImagePlugin', 'PIL.WebPImagePlugin']
 tmp_ret = collect_all('webview')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 

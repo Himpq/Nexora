@@ -16,6 +16,8 @@ export interface ModelInfo {
     provider?: string
     status?: string
     context_window?: number
+    /** 是否支持图片输入;未声明时后端按模型名/上游元数据自动判断 */
+    vision?: boolean
     pricing?: ModelPricing | null
     [key: string]: unknown
 }
@@ -61,6 +63,7 @@ export async function upsertModel(options: {
     provider: string
     status?: string
     context_window?: number
+    vision?: boolean
     pricing?: ModelPricing | null
 }): Promise<void> {
     const data = await apiFetch<MutationResponse>('/api/admin/models/model/upsert', {

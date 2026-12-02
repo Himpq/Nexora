@@ -719,6 +719,11 @@ class ToolResultPresenter:
             lines.extend(["", f"- Reason: {payload.get('message') or payload.get('error') or 'unknown error'}"])
             return "\n".join(lines).strip()
 
+        if str(payload.get("content_type") or "").strip().lower() == "image":
+            # 图片没有文本内容, 必须把“原图是否已进上下文”明确告诉模型, 否则它会拿文件名瞎猜。
+            lines.extend(["", "### Image Input", "", self._describe_image_input(payload)])
+            return "\n".join(lines).strip()
+
         lines.extend([
             "",
             "### Content",
@@ -726,6 +731,21 @@ class ToolResultPresenter:
             self._fenced_text(payload.get("content", ""), language=self._language_for_path(file_label)),
         ])
         return "\n".join(lines).strip()
+
+    def _describe_image_input(self, payload: Dict[str, Any]) -> str:
+        """说明 cloud_file_read 读到的图片是否已作为原图附进本轮上下文。"""
+        image_input = payload.get("image_input") if isinstance(payload.get("image_input"), dict) else {}
+
+        if image_input.get("attached") is True:
+            mime = str(image_input.get("mime") or "").strip()
+            size = int(image_input.get("size") or 0)
+            return f"原图已随本轮请求发送给模型(mime={mime}, size={size} bytes), 请直接分析图像内容。"
+
+        message = str(payload.get("message") or "").strip()
+        reason = str(image_input.get("reason") or "").strip()
+        detail = message or reason or "当前模型未接收图片输入。"
+
+        return f"{detail} 不要根据文件名或元数据推测图片内容。"
 
     def _render_file_create(self, args: Dict[str, Any], result: Any) -> str:
         payload = self._load_payload(result)

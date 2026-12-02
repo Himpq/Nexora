@@ -24,6 +24,7 @@ _LOGGER = logging.getLogger(__name__)
 
 import requests
 import webview
+from webview.dom import DOMEventHandler
 
 from core.server import start_local_server, get_local_port, bind_local_port, local_base_url, set_shell_html, set_notes_shell_html, _local_agent_enabled_value
 from core.tray import run_tray
@@ -1085,6 +1086,78 @@ class NexoraWindowApi:
         self._window = window
         if runtime_base_url:
             self._runtime_base_url = str(runtime_base_url).strip() or local_base_url()
+
+    def install_drop_catcher(self):
+        """在顶层拖放接收器上注册 drop，取真实本地路径后交给前端。
+
+        只有 pywebview 的 DOM API（element.on）注册的 drop 才能拿到
+        File.pywebviewFullPath：api.js 里判断 params.event instanceof Event，
+        原生 addEventListener 拿到的 path 恒为空。
+
+        监听 #nc-drop-catcher 而不是 document：get_element 内部用
+        document.querySelector，传 "document" 不是合法选择器，必然返回 None。
+
+        prevent_default 必须开：不开时浏览器把拖入当下载处理。
+        """
+        if not self._window:
+            return {"success": False, "message": "window not ready"}
+
+        try:
+            # get_element 每次都生成新的 node_id，不能用它判断是否已注册；
+            # 改在元素上打标记，页面跳转重建节点后标记自然消失。
+            bound = self._window.evaluate_js(
+                "(function(){try{"
+                "var el=document.getElementById('nc-drop-catcher');"
+                "if(!el) return 'missing';"
+                "if(el.dataset.ncDropBound==='1') return 'bound';"
+                "el.dataset.ncDropBound='1';"
+                "return 'new';"
+                "}catch(e){return 'error';}})();"
+            )
+
+            if str(bound) == "missing":
+                return {"success": False, "message": "drop catcher not mounted"}
+
+            if str(bound) == "bound":
+                return {"success": True}
+
+            catcher = self._window.dom.get_element("#nc-drop-catcher")
+
+            if catcher is None:
+                return {"success": False, "message": "drop catcher not mounted"}
+
+            def on_drop(event):
+                self._handle_dropped_files(event)
+
+            catcher.on("drop", DOMEventHandler(on_drop, prevent_default=True, stop_propagation=True))
+            print("[NexoraDrop] drop catcher registered")
+            return {"success": True}
+        except Exception as exc:
+            print(f"[NexoraDrop] register failed: {exc}")
+            return {"success": False, "message": str(exc)}
+
+    def _handle_dropped_files(self, event):
+        """从 pywebview drop 事件取真实路径，交给前端。"""
+        try:
+            payload = event if isinstance(event, dict) else {}
+            files = (payload.get("dataTransfer") or {}).get("files") or []
+            paths = [
+                str(item.get("pywebviewFullPath") or "").strip()
+                for item in files
+                if isinstance(item, dict)
+            ]
+            paths = [path for path in paths if path]
+
+            print(f"[NexoraDrop] dropped files={len(files)} with_path={len(paths)}")
+
+            if not paths:
+                return
+
+            self._window.evaluate_js(
+                "window.__ncDispatchDroppedPaths(" + json.dumps(paths, ensure_ascii=False) + ");"
+            )
+        except Exception as exc:
+            print(f"[NexoraDrop] handle dropped files failed: {exc}")
 
     def log_auth_trace(self, message=""):
         try:
@@ -2480,6 +2553,33 @@ def _inject_titlebar_with_retry(
                 return
         except Exception:
             pass
+        time.sleep(delay_s)
+
+
+def _install_drop_catcher_with_retry(
+    win,
+    js_api,
+    max_attempts: int = 15,
+    delay_s: float = 0.3,
+) -> None:
+    """等顶层拖放接收器挂载后注册 drop。
+
+    接收器由标题栏脚本注入（ensureDropCatcher），页面跳转后会重建，
+    新节点没有绑定标记；因此注册成功后不退出，继续轮询发现重建就重绑。
+    install_drop_catcher 内部用元素上的 data-nc-drop-bound 防重，
+    已绑定的节点直接返回成功，不会累积监听。
+    """
+    for _ in range(max_attempts):
+        try:
+            mounted = win.evaluate_js(
+                "(function(){try{return !!document.getElementById('nc-drop-catcher');}catch(e){return false;}})();"
+            )
+
+            if str(mounted).lower() in ("true", "1"):
+                js_api.install_drop_catcher()
+        except Exception:
+            pass
+
         time.sleep(delay_s)
 
 
@@ -3952,6 +4052,54 @@ def main():
       .mobile-header-menu-panel {
         z-index: 2147483500 !important;
       }
+            /* 顶层拖放接收器：常驻可命中，用 visibility + opacity 控制显隐。
+               不能靠 pointer-events 切换：拖拽指针已在 iframe 上时，
+               浏览器不会为刚变可命中的元素补发 dragenter/dragover/drop，
+               接收器会永远收不到事件。
+               visibility: hidden 的元素不参与命中测试，也不挡点击。 */
+            #nc-drop-catcher {
+                position: fixed;
+                inset: 0;
+                z-index: 2147483645;
+                visibility: hidden;
+                opacity: 0;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                background: rgba(5, 5, 5, 0.72);
+                backdrop-filter: blur(2px);
+                -webkit-backdrop-filter: blur(2px);
+            }
+            #nc-drop-catcher.is-active {
+                visibility: visible;
+                opacity: 1;
+            }
+            #nc-drop-catcher.is-over .nc-drop-catcher-hint {
+                border-color: var(--nc-accent, #4ade80);
+                background: rgba(74, 222, 128, 0.08);
+                transform: scale(1.02);
+            }
+            #nc-drop-catcher .nc-drop-catcher-hint {
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                gap: 14px;
+                padding: 44px 76px;
+                border: 2px dashed rgba(255, 255, 255, 0.28);
+                border-radius: 14px;
+                color: rgba(255, 255, 255, 0.88);
+                transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+                user-select: none;
+                -webkit-user-select: none;
+            }
+            #nc-drop-catcher .nc-drop-catcher-icon {
+                color: rgba(255, 255, 255, 0.7);
+                display: flex;
+            }
+            #nc-drop-catcher .nc-drop-catcher-text {
+                font-size: 14px;
+                letter-spacing: 0.3px;
+            }
             #nc-nav-veil {
                 position: fixed;
                 top: var(--nc-titlebar-h);
@@ -4346,6 +4494,18 @@ def main():
                         }
                     } catch (_) {}
 
+                    // 诊断：报告 iframe 内 pywebview 桥接的真实状态，
+                    // 拖入文件拿真实路径依赖它（api.js 靠它回填 pywebviewFullPath）。
+                    try {
+                        const a = api();
+                        if (a && a.log_auth_trace) {
+                            const topOk = !!(window.pywebview && window.pywebview.api);
+                            const frameOk = !!(cw.pywebview && cw.pywebview.api);
+                            a.log_auth_trace('[NexoraDrop] bridge top=' + (topOk ? 'ok' : 'none')
+                                + ' iframe=' + (frameOk ? 'ok' : 'none'));
+                        }
+                    } catch (_) {}
+
                     // Avoid long render stalls on restricted networks.
                     try {
                         const links = cd.querySelectorAll('link[rel="stylesheet"][href*="fonts.googleapis.com"], link[href*="fonts.gstatic.com"]');
@@ -4447,6 +4607,168 @@ def main():
             document.body.appendChild(veil);
         }
         return true;
+    }
+
+    // 顶层拖放层：聊天界面在 iframe 内，而 pywebview 的 DOM API 只能定位顶层元素，
+    // 只有顶层元素注册的 drop 才能拿到真实本地路径（File.pywebviewFullPath）。
+    // 因此拖拽期间在顶层铺一层全屏接收器，拿到路径后转交 iframe 内的聊天界面。
+    function ensureDropCatcher() {
+        if (!document.body) return false;
+        let catcher = document.getElementById('nc-drop-catcher');
+        if (!catcher) {
+            catcher = document.createElement('div');
+            catcher.id = 'nc-drop-catcher';
+            catcher.innerHTML = '<div class="nc-drop-catcher-hint"><div class="nc-drop-catcher-icon">'
+                + '<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">'
+                + '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>'
+                + '<polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line>'
+                + '</svg></div><div class="nc-drop-catcher-text">松开以添加到对话</div></div>';
+            document.body.appendChild(catcher);
+        }
+        return true;
+    }
+
+    // 拖拽生命周期：用 dragover 心跳控制高亮，不用 dragenter/dragleave 计数。
+    //
+    // 计数方案在 iframe 场景会失衡：拖拽在顶层与 iframe 之间移动时，
+    // 两边的 dragenter/dragleave 交替触发，depth 永远归不了零，遮罩卡住不消失。
+    // 改用「最后一次 dragover 后 200ms 内没新事件就收起」，不依赖任何计数。
+    function bindDropCatcherLifecycle() {
+        if (window.__ncDropCatcherLifecycleBound === true) return;
+        window.__ncDropCatcherLifecycleBound = true;
+
+        let hideTimer = null;
+
+        function setActive(active) {
+            const catcher = document.getElementById('nc-drop-catcher');
+            if (!catcher) return;
+            catcher.classList.toggle('is-active', !!active);
+            if (!active) catcher.classList.remove('is-over');
+        }
+
+        function hasFiles(event) {
+            const dt = event && event.dataTransfer;
+            if (!dt) return false;
+            const types = dt.types ? Array.prototype.slice.call(dt.types) : [];
+            return types.indexOf('Files') !== -1;
+        }
+
+        // 每次 dragover 重置心跳；拖拽离开或落下后不再有事件，定时器自然收起。
+        function keepAlive() {
+            setActive(true);
+
+            if (hideTimer) clearTimeout(hideTimer);
+
+            hideTimer = setTimeout(function() {
+                hideTimer = null;
+                setActive(false);
+            }, 200);
+        }
+
+        function bindTarget(target) {
+            if (!target || target.__ncDropBound === true) return;
+            target.__ncDropBound = true;
+
+            // preventDefault 必须在 dragenter / dragover 上同时生效：
+            // 缺任何一个，浏览器都会把拖入当下载处理，drop 永远不会触发。
+            target.addEventListener('dragenter', function(event) {
+                if (!hasFiles(event)) return;
+                event.preventDefault();
+                keepAlive();
+            }, true);
+
+            target.addEventListener('dragover', function(event) {
+                if (!hasFiles(event)) return;
+                event.preventDefault();
+                if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+                keepAlive();
+
+                const catcher = document.getElementById('nc-drop-catcher');
+                if (catcher && catcher.classList.contains('is-active')) {
+                    catcher.classList.add('is-over');
+                }
+            }, true);
+
+            target.addEventListener('drop', function() {
+                if (hideTimer) {
+                    clearTimeout(hideTimer);
+                    hideTimer = null;
+                }
+
+                setActive(false);
+            }, true);
+        }
+
+        bindTarget(document);
+
+        // iframe 可能在挂载后才就绪：每次 ensureAll 都尝试补绑（已绑的会跳过）
+        function bindIframeTarget() {
+            const frame = document.getElementById('nc-app-iframe');
+            if (!frame) return;
+            try {
+                bindTarget(frame.contentDocument);
+            } catch (_) {}
+        }
+
+        bindIframeTarget();
+        window.__ncBindDropIframeTarget = bindIframeTarget;
+
+        // 拖拽在窗口外结束时不会触发 drop，用 dragend / blur 收起高亮
+        window.addEventListener('dragend', function() {
+            if (hideTimer) {
+                clearTimeout(hideTimer);
+                hideTimer = null;
+            }
+
+            setActive(false);
+        }, true);
+
+        window.addEventListener('blur', function() {
+            if (hideTimer) {
+                clearTimeout(hideTimer);
+                hideTimer = null;
+            }
+
+            setActive(false);
+        });
+
+        document.addEventListener('visibilitychange', function() {
+            if (document.hidden) {
+                if (hideTimer) {
+                    clearTimeout(hideTimer);
+                    hideTimer = null;
+                }
+
+                setActive(false);
+            }
+        });
+    }
+
+    // 把落在顶层接收器上的真实路径转交给聊天界面。
+    //
+    // 聊天界面可能在 iframe 内（iframe_shell_enabled），也可能就在当前窗口，
+    // 两种形态都要覆盖：有 iframe 发给它，没有则直接派发到本窗口。
+    function dispatchDroppedPaths(paths) {
+        const list = Array.isArray(paths) ? paths.filter(function(p) { return !!String(p || '').trim(); }) : [];
+        if (!list.length) return;
+
+        const payload = { type: 'nexora-local-files-dropped', paths: list };
+        const frame = document.getElementById('nc-app-iframe');
+
+        if (frame && frame.contentWindow) {
+            try {
+                frame.contentWindow.postMessage(payload, window.location.origin);
+                return;
+            } catch (err) {
+                console.warn('[NexoraDrop] postMessage to app iframe failed', err);
+            }
+        }
+
+        try {
+            window.postMessage(payload, window.location.origin);
+        } catch (err) {
+            console.warn('[NexoraDrop] postMessage to current window failed', err);
+        }
     }
 
     function formatNavResource(resourceName) {
@@ -4653,6 +4975,13 @@ def main():
         const shellOk = ensureIframeShell();
         const gripsOk = ensureResizeGrips();
         ensureNavVeil();
+        ensureDropCatcher();
+        bindDropCatcherLifecycle();
+
+        // iframe 可能在挂载后才就绪，每轮补绑一次（已绑的会跳过）
+        if (typeof window.__ncBindDropIframeTarget === 'function') {
+            window.__ncBindDropIframeTarget();
+        }
 
         if (styleOk && barOk && shellOk && gripsOk) syncState();
 
@@ -4672,6 +5001,7 @@ def main():
 
     window.__ncEnsureTitlebarShell = ensureAll;
     window.__ncTitlebarShellReady = isTitlebarShellReady;
+    window.__ncDispatchDroppedPaths = dispatchDroppedPaths;
 
   if (!ensureAll()) {
     if (document.readyState === 'loading') {
@@ -5111,11 +5441,13 @@ def main():
         # 在 Nexora 真实页面上注入标题栏
         if _USE_FRAMELESS:
             threading.Thread(target=_inject_titlebar_with_retry, args=(win, _TITLEBAR_JS, 15, 0.2), daemon=True).start()
+            threading.Thread(target=_install_drop_catcher_with_retry, args=(win, js_api, 15, 0.3), daemon=True).start()
             threading.Thread(target=lambda: (time.sleep(0.12), wintitle.sync_max_state(win)), daemon=True).start()
             threading.Thread(target=lambda: (time.sleep(0.22), wintitle.force_frame_refresh(win)), daemon=True).start()
             threading.Thread(target=lambda: (time.sleep(0.26), wintitle.enforce_borderless_chrome(win), wintitle.force_frame_refresh(win)), daemon=True).start()
         elif _USE_CUSTOM_TITLEBAR:
             threading.Thread(target=_inject_titlebar_with_retry, args=(win, _TITLEBAR_JS, 12, 0.2), daemon=True).start()
+            threading.Thread(target=_install_drop_catcher_with_retry, args=(win, js_api, 12, 0.3), daemon=True).start()
             threading.Thread(target=_inject_titlebar_with_retry, args=(win, _PAGE_PATCH_JS, 8, 0.2, "nc-page-shell-style"), daemon=True).start()
             # One more late frame refresh after first real page load.
             threading.Thread(target=lambda: (time.sleep(0.18), wintitle.force_frame_refresh(win)), daemon=True).start()

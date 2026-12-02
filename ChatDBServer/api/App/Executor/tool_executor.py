@@ -20,6 +20,7 @@ from basis.Conversation import persist_conversation_image_bytes
 from basis.Conversation.context_reader import ConversationContextReader
 from basis.TokenUsage import build_image_generation_log_context, record_papi_image_generation
 from basis.Model.Provider import create_provider_adapter
+from basis.Model.image_input import normalize_image_input
 from basis.Tool import canonicalize_tool_name
 from App.Components import LearningRuntimeExecutor, get_learning_tools
 from .longdoc_skills import read_longdoc_skill
@@ -1518,21 +1519,23 @@ class ToolExecutor:
     def prepare_cloud_file_image_input(self, file_ref: str) -> Dict[str, Any]:
         """准备云端图片的内联输入，不将原始字节放入工具结果或持久化数据。"""
         asset = self._file_sandbox.read_image_asset(file_ref)
-        image_bytes = asset.get("bytes")
+        raw = asset.get("bytes")
         mime = str(asset.get("mime") or "").strip()
 
-        if not isinstance(image_bytes, (bytes, bytearray)) or not image_bytes:
+        if not isinstance(raw, (bytes, bytearray)) or not raw:
             raise ValueError("图片原始内容为空。")
 
         if not mime.startswith("image/"):
             raise ValueError("图片 MIME 类型无效。")
 
-        encoded = base64.b64encode(bytes(image_bytes)).decode("ascii")
+        normalized = normalize_image_input(mime, bytes(raw))
+        encoded = base64.b64encode(normalized.data).decode("ascii")
         return {
-            "url": f"data:{mime};base64,{encoded}",
-            "mime": mime,
+            "url": f"data:{normalized.mime};base64,{encoded}",
+            "mime": normalized.mime,
             "name": str((asset.get("file") or {}).get("original_name") or "").strip(),
-            "size": len(image_bytes),
+            "size": normalized.size,
+            "original_size": normalized.original_bytes,
         }
 
     def _file_write(self, args: Dict[str, Any]) -> str:

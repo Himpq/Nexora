@@ -31,6 +31,7 @@ from basis.Model.Context import ChatContextManager
 from basis.index_codec import parse_message_index
 from basis.Model.compression_turn import build_append_compression_messages, run_append_compression_round
 from basis.Model.turn_injection import build_profile_update_block, build_skill_update_block
+from basis.Model.vision import resolve_vision_input_capability
 from App.Utils import (
     sanitize_assistant_visible_content,
     strip_streamed_history_time_marker_echo,
@@ -2673,22 +2674,22 @@ class Model(ModelInitializationMixin, MailMixin, UserProfileMemoryMixin):
         return self.tool_executor.execute(function_name, args)
 
     def _current_model_supports_vision_input(self) -> bool:
-        """通过 Provider Adapter 判断当前模型是否支持图片输入。"""
+        """解析当前模型能否接收图片输入: 模型显式声明优先于 Provider 能力探测。"""
         if self._model_vision_input_capability is not None:
             return bool(self._model_vision_input_capability)
 
-        checker = getattr(self.provider_adapter, "supports_vision_input", None)
-        supported = False
+        capability = resolve_vision_input_capability(
+            config=self.config,
+            model_name=self.model_name,
+            provider_adapter=self.provider_adapter,
+        )
 
-        if callable(checker):
-            supported = bool(checker(self.model_name))
-
-        self._model_vision_input_capability = supported
+        self._model_vision_input_capability = capability.supported
         print(
             f"[VISION_GATE] provider={self.provider} model={self.model_name} "
-            f"supported={supported}"
+            f"{capability.describe()}"
         )
-        return supported
+        return self._model_vision_input_capability
 
     def _prepare_tool_image_attachment(
         self,

@@ -208,7 +208,7 @@ class MessageQueue:
             self._save_locked(state)
             return self._public_state(state)
 
-    def enqueue(self, conversation_id: str, message: str, enable_thinking=None) -> dict:
+    def enqueue(self, conversation_id: str, message: str, enable_thinking=None, attachments=None) -> dict:
         clean_message = str(message or "").strip()
 
         if not clean_message:
@@ -219,6 +219,8 @@ class MessageQueue:
 
         if enable_thinking is not None and not isinstance(enable_thinking, bool):
             raise ValueError("enable_thinking must be boolean or null")
+
+        clean_attachments = [item for item in (attachments or []) if isinstance(item, dict)]
 
         with _LOCK:
             state = self._load_locked(conversation_id)
@@ -239,6 +241,10 @@ class MessageQueue:
                 "created_at": time.time(),
                 "order": int(state.get("next_order") or 1),
             }
+
+            # 附件随队列项保存：入队时流还没结束，附件不能丢在请求体里。
+            if clean_attachments:
+                item["attachments"] = clean_attachments
             state["next_order"] = item["order"] + 1
             state["items"].append(item)
             self._save_locked(state)

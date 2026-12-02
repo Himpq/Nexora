@@ -163,13 +163,29 @@
                 </span>
                 <span class="execution-flow-main">
                     <span class="tool-name execution-flow-title" :title="item.rawName">{{ item.title }}</span>
+                    <!-- 子代理工具行:名称高亮为可点击入口,打开右侧只读进度面板 -->
+                    <button
+                        v-if="item.subagentConversationId"
+                        type="button"
+                        class="tool-subagent-chip"
+                        :title="`查看子代理「${item.subagentName || item.subagentConversationId}」的对话进度`"
+                        @click.stop="ctx.openSubagentPanel(item.subagentConversationId, item.subagentName || '')"
+                    >
+                        <i class="fa-solid fa-robot" aria-hidden="true"></i>
+                        <span class="tool-subagent-chip-name">{{ item.subagentName || '子代理' }}</span>
+                    </button>
                 </span>
                 <span class="tool-status execution-flow-summary">{{ item.status }}</span>
                 <span class="tool-toggle" aria-hidden="true">▸</span>
             </div>
             <div class="tool-output" :class="{ 'tool-output-markdown': item.markdownMode }">
+                <!-- NexoraCode:文件修改类工具优先用 diff 卡片渲染，替代原始 markdown 文本块 -->
+                <ToolDiffView
+                    v-if="ctx.nexoracode && item.diffText"
+                    :markdown-text="item.diffText"
+                />
                 <MarkdownView
-                    v-if="item.markdownMode && item.outputText"
+                    v-else-if="item.markdownMode && item.outputText"
                     :content="item.outputText"
                     @knowledge-reference="ctx.handleKnowledgeReference"
                 />
@@ -218,6 +234,7 @@
     import ContextInjectionCard from './ContextInjectionCard.vue'
     import ExaImageGallery from './ExaImageGallery.vue'
     import GeneratedImageGallery from './GeneratedImageGallery.vue'
+    import ToolDiffView from './nexoracode/ToolDiffView.vue'
 
     import { draftCallStateText } from '@/stream/draftCall'
     import { MESSAGE_ITEM_RENDER_KEY, type MessageItemRenderContext, type RenderItem } from './messageItemRenderContext'

@@ -25,6 +25,7 @@ from basis.Permission.AuthKey import (
     EXPIRE_PRESETS,
     PERMISSION_LABELS,
     SCOPES,
+    normalize_inference_limit,
     normalize_permissions,
 )
 import basis.Permission.AuthKey as _authkey
@@ -33,6 +34,7 @@ from basis.Permission import coerce_bool_flag as _coerce_bool_flag
 from basis.Permission import parse_iso_datetime as _parse_iso_datetime
 from basis.Permission import require_admin
 from basis.User import load_users
+from basis.TokenUsage import get_key_inference_usage
 
 papi_admin_bp = Blueprint('papi_admin', __name__)
 
@@ -194,6 +196,7 @@ def _normalize_papi_key_record(raw: Any) -> Optional[Dict[str, Any]]:
         "expire_option": str(raw.get("expire_option") or "forever").strip().lower() or "forever",
         "last_regenerated_at": last_regenerated_at,
         "permissions": normalize_permissions(raw.get("permissions")),
+        "inference_limit": normalize_inference_limit(raw.get("inference_limit")),
         "scope": scope,
         "owner": owner,
         "last_used_at": str(raw.get("last_used_at") or "").strip(),
@@ -271,6 +274,8 @@ def _build_public_api_key_state(record: Dict[str, Any]) -> Dict[str, Any]:
         "is_expired": bool(is_expired),
         "expires_in_seconds": expires_in_seconds,
         "permissions": normalize_permissions(record.get("permissions")),
+        "inference_limit": normalize_inference_limit(record.get("inference_limit")),
+        "inference_usage": get_key_inference_usage(record.get("id"), record.get("inference_limit")),
         "scope": str(record.get("scope") or "").strip().lower(),
         "owner": str(record.get("owner") or "").strip(),
         "last_used_at": str(record.get("last_used_at") or "").strip(),
@@ -380,6 +385,7 @@ def _create_public_api_key(
     owner: str = "",
     name: str = "",
     actor: str = "",
+    inference_limit: Any = None,
 ) -> Tuple[Dict[str, Any], str]:
     scope_value = str(scope or "").strip().lower()
     if scope_value not in SCOPES:
@@ -419,6 +425,7 @@ def _create_public_api_key(
             "expire_option": option,
             "last_regenerated_at": "",
             "permissions": normalize_permissions(permissions),
+            "inference_limit": normalize_inference_limit(inference_limit),
             "scope": scope_value,
             "owner": owner_value,
             "last_used_at": "",
@@ -478,6 +485,7 @@ def _update_public_api_key(
     scope: Optional[str] = None,
     owner: Optional[str] = None,
     actor: str = "",
+    inference_limit: Any = None,
 ) -> Dict[str, Any]:
     old = _find_papi_key_by_id(key_id, include_revoked=True)
     if not old:
@@ -486,6 +494,8 @@ def _update_public_api_key(
     now_iso = _utc_now_iso()
     if permissions is not None:
         record["permissions"] = normalize_permissions(permissions)
+    if inference_limit is not None:
+        record["inference_limit"] = normalize_inference_limit(inference_limit)
     if scope is not None:
         scope_value = str(scope or "").strip().lower()
         if scope_value not in SCOPES:
@@ -533,6 +543,7 @@ def _issue_public_api_key(
     scope: str = "",
     owner: str = "",
     actor: str = "",
+    inference_limit: Any = None,
 ) -> Dict[str, Any]:
     cfg = _ensure_main_config_defaults()
     api_cfg = cfg.setdefault("api", {})
@@ -560,6 +571,7 @@ def _issue_public_api_key(
             owner=owner,
             name=name,
             actor=actor,
+            inference_limit=inference_limit,
         )
 
     if not _coerce_bool_flag(api_cfg.get("public_api_enabled"), False):
@@ -632,6 +644,7 @@ def admin_update_public_api_auth_settings():
             key_name = str(data.get('name') or '').strip() if ('name' in data) else None
             key_scope = str(data.get('scope') or '').strip().lower() if ('scope' in data) else None
             key_owner = str(data.get('owner') or '').strip() if ('owner' in data) else None
+            inference_limit = normalize_inference_limit(data.get('inference_limit')) if ('inference_limit' in data) else None
             _update_public_api_key(
                 key_id=key_id,
                 permissions=permissions,
@@ -640,6 +653,7 @@ def admin_update_public_api_auth_settings():
                 scope=key_scope,
                 owner=key_owner,
                 actor=actor,
+                inference_limit=inference_limit,
             )
         _save_main_config(cfg)
         state = _build_public_api_auth_state(api_cfg, include_plain_key=False)
@@ -675,6 +689,7 @@ def admin_generate_public_api_key():
             scope=key_scope,
             owner=key_owner,
             actor=actor,
+            inference_limit=data.get('inference_limit'),
         )
         return jsonify({
             'success': True,

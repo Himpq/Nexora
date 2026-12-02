@@ -91,6 +91,14 @@ def _parse_model_pricing_for_save(raw_pricing: Any) -> Optional[Dict[str, Any]]:
     return normalized
 
 
+def _parse_model_vision_for_save(raw_vision: Any) -> bool:
+    """模型图片输入能力只接受布尔值, 避免前端字符串被当成“支持”。"""
+    if not isinstance(raw_vision, bool):
+        raise ValueError("vision 必须是布尔值")
+
+    return raw_vision
+
+
 @model_admin_bp.route("/api/admin/models", methods=["POST"])
 @model_admin_bp.route("/api/admin/models/<path:target_model_id>", methods=["PUT"])
 @model_admin_bp.route("/api/admin/models/model/upsert", methods=["POST"])
@@ -108,10 +116,12 @@ def admin_upsert_model(target_model_id=None):
     status = _normalize_model_status_text(data.get("status") or "normal")
     has_context_window_input = "context_window" in data
     has_pricing_input = "pricing" in data
+    has_vision_input = "vision" in data
 
     try:
         context_window = _parse_model_context_window_for_save(data.get("context_window"))
         pricing = _parse_model_pricing_for_save(data.get("pricing")) if has_pricing_input else None
+        vision = _parse_model_vision_for_save(data.get("vision")) if has_vision_input else False
     except ValueError as error:
         return jsonify({"success": False, "message": str(error)}), 400
 
@@ -165,6 +175,9 @@ def admin_upsert_model(target_model_id=None):
                 model_record.pop("pricing", None)
             else:
                 model_record["pricing"] = pricing
+
+        if has_vision_input:
+            model_record["vision"] = vision
 
         models[model_id] = model_record
         _save_models_config(config, sync_source="admin_model_upsert")

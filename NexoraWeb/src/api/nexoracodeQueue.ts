@@ -1,4 +1,5 @@
 import { apiFetch } from './client'
+import type { AttachmentInput } from './attachments'
 import { remoteCall } from './nexoracode'
 
 export interface LocalQueueItem {
@@ -76,8 +77,12 @@ export class NexoraCodeQueueApi {
         return this.call(conversationId, '', 'GET')
     }
 
-    enqueue(conversationId: string, message: string, enableThinking: boolean): Promise<LocalQueueState> {
-        return this.call(conversationId, '', 'POST', { message, enable_thinking: enableThinking })
+    enqueue(conversationId: string, message: string, enableThinking: boolean, attachments: AttachmentInput[] = []): Promise<LocalQueueState> {
+        return this.call(conversationId, '', 'POST', {
+            message,
+            enable_thinking: enableThinking,
+            user_attachments: attachments,
+        })
     }
 
     edit(conversationId: string, id: string, message: string): Promise<LocalQueueState> {

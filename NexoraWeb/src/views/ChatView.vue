@@ -58,6 +58,7 @@
                 @open-knowledge="handleOpenKnowledge"
                 @open-mail="handleOpenMailCenter"
                 @back-to-chat="handleHeaderBack"
+                @toggle-subagent="handleToggleSubagent"
             />
 
             <div class="gddp-view-stage">
@@ -261,6 +262,13 @@
             </div>
         </main>
 
+        <!--
+            子代理只读进度面板:仅本地模式;纯观察,无任何操作入口。
+            必须作为 .app-container 的 flex 兄弟节点常驻:宽度变化挤压 main-content,
+            而不是浮层覆盖聊天区。
+        -->
+        <SubagentPanel v-if="isNexoraCode" />
+
         <FilesPanel v-if="!isNexoraCode" :open="filesPanelOpen" @close="closePanel('files')" @attach="handleAttachFile" />
 
         <KnowledgePanel
@@ -343,11 +351,13 @@
     import { CHAT_SCROLL_LAYOUT_READY_EVENT, getChatScrollCenterTarget, isChatScrollLayoutReady } from '@/ui/chatScrollGeometry'
     import { readConversationIdFromLocation, useConversationUrlSync } from '@/composables/useConversationUrlSync'
     import { closeAllOverlays, closePanel, openPanel, openView, overlay } from '@/ui/overlay'
+    import { initSubagentPanelWidth, syncSubagentPanelToConversation, toggleSubagentPanel } from '@/ui/subagentPanel'
     import { enterLearningLightTheme, exitLearningLightTheme } from '@/ui/theme'
     import { collapseMobileSidebar, isMobileSidebarOpen, isMobileViewport } from '@/ui/viewport'
     import { useLearningViewSync } from '@/composables/useLearningViewSync'
     import { primeNexoraMapRendererConfig } from '@/stream/mapRenderer'
     import { NEXORACODE_TOOL_AUTO_EXPAND_REFRESH_EVENT } from '@/bridge/desktopRefresh'
+    import { listenLocalFileDrop } from '@/bridge/localFileDrop'
     import {
         grantLocalPathPermission,
         fetchLocalToolAutoExpand,
@@ -370,6 +380,7 @@
     import GlobalSearch from '@/components/GlobalSearch.vue'
     import ImageViewer from '@/components/ImageViewer.vue'
     import KnowledgePanel from '@/components/KnowledgePanel.vue'
+    import SubagentPanel from '@/components/nexoracode/SubagentPanel.vue'
     import KnowledgeViewer from '@/components/KnowledgeViewer.vue'
     import KnowledgeManagementView from '@/components/KnowledgeManagementView.vue'
     import KnowledgeSettingsModal from '@/components/KnowledgeSettingsModal.vue'
@@ -523,7 +534,19 @@
 
         // 切换会话时同步该会话自己的模型选择：模型按会话独立保存，切走再切回要还原。
         void modelStore.setActiveConversation(conversationId || '')
+
+        // 子代理面板跟随会话:切回曾打开过子代理的会话自动恢复,切到其他会话则收起,
+        // 避免把上一个会话的子代理显示到别的对话里。
+        void syncSubagentPanelToConversation(conversationId || '')
     })
+
+    /**
+     * 顶栏子代理入口:展开/收起右侧面板。
+     * 展开时落到列表视图,让用户先看到该会话派发过的全部子代理。
+     */
+    function handleToggleSubagent(): void {
+        void toggleSubagentPanel(conversationStore.currentId || '')
+    }
 
     /** 文件中心:替换主内容区(对齐原版 openFilesFrameView);详情文件为 null 时显示列表 */
     const fileDetail = ref<CloudFileItem | null>(null)
@@ -642,7 +665,7 @@
      * 监听器以 on* 键传入 v-bind,避免模板重复(AGENTS 严禁重复代码)。
      */
     const chatInputBindings = computed(() => ({
-        attachments: isNexoraCode ? [] : pendingAttachments.value,
+        attachments: pendingAttachments.value,
         variant: isNexoraCode ? 'nexoracode' as const : 'cloud' as const,
         streaming: conversationStore.currentConversationGenerating,
         queueItems: localQueue.items.value,
@@ -1251,6 +1274,43 @@
     /** 待发送附件(对齐原版 uploadedFileIds;发送持久化成功后清空) */
     const pendingAttachments = ref<AttachmentInput[]>([])
 
+    /** 桌面端拖入监听取消函数 */
+    let stopLocalFileDrop: (() => void) | null = null
+
+    /** 桌面端拖入文件：按 local_path 去重后并入待发送附件 */
+    function handleLocalFilesDropped(list: AttachmentInput[]): void {
+        const next = pendingAttachments.value.slice()
+        const added: AttachmentInput[] = []
+
+        for (const attachment of list) {
+            const path = String(attachment.local_path || '').trim()
+
+            if (!path) {
+                continue
+            }
+
+            if (next.some((att) => att.local_path === path)) {
+                continue
+            }
+
+            next.push(attachment)
+            added.push(attachment)
+        }
+
+        if (!added.length) {
+            showToast('这些文件已附加', 'info')
+
+            return
+        }
+
+        // 整体替换而非原地 push：附件条经 computed 绑定到 ChatInput，引用不变不会重渲染
+        pendingAttachments.value = next
+
+        backToChat()
+        chatInputRef.value?.focus()
+        showToast(`已附加 ${added.length} 个文件`, 'success')
+    }
+
     /** 附加云端文件到输入框(对齐原版 attachCloudFileAsAttachment) */
     function handleAttachFile(attachment: AttachmentInput): void {
         const sandbox = String(attachment.sandbox_path || '').trim()
@@ -1269,7 +1329,8 @@
             return
         }
 
-        pendingAttachments.value.push(attachment)
+        // 整体替换而非原地 push：附件条经 computed 绑定到 ChatInput，引用不变不会重渲染
+        pendingAttachments.value = [...pendingAttachments.value, attachment]
 
         // 若在 Files/Workspaces 视图,先回到聊天;聚焦输入框
         backToChat()
@@ -1279,21 +1340,45 @@
         showToast('已附加到输入框', 'success')
     }
 
-    /** 输入区直选文件上传完成:按 sandbox_path 去重后并入待发送附件列表 */
+    /**
+     * 输入区直选上传/粘贴完成：并入待发送附件列表。
+     *
+     * 云端上传的是 sandbox_file，按 sandbox_path 去重；
+     * 桌面端粘贴落盘的是 local_file，按 local_path 去重。
+     *
+     * 必须整体替换数组而不是 push：chatInputBindings 是 computed，
+     * 它把数组引用交给 ChatInput 的 attachments prop，原地 push 不改变引用，
+     * prop diff 判定未变，附件条不会重新渲染。
+     */
     function handleUploadedFiles(list: AttachmentInput[]): void {
+        const next = pendingAttachments.value.slice()
+
         list.forEach((attachment) => {
             const sandbox = String(attachment.sandbox_path || '').trim()
+            const localPath = String(attachment.local_path || '').trim()
+
+            if (localPath) {
+                if (next.some((att) => att.local_path === localPath)) {
+                    return
+                }
+
+                next.push(attachment)
+
+                return
+            }
 
             if (!sandbox) {
                 return
             }
 
-            if (pendingAttachments.value.some((att) => att.sandbox_path === sandbox)) {
+            if (next.some((att) => att.sandbox_path === sandbox)) {
                 return
             }
 
-            pendingAttachments.value.push(attachment)
+            next.push(attachment)
         })
+
+        pendingAttachments.value = next
 
         chatInputRef.value?.focus()
     }
@@ -1377,9 +1462,9 @@
     }
 
     /** 本地入队失败时恢复输入，避免未受理的消息被清空。 */
-    async function enqueueLocalMessage(content: string, thinking: boolean): Promise<void> {
+    async function enqueueLocalMessage(content: string, thinking: boolean, attachments: AttachmentInput[] = []): Promise<void> {
         const conversationId = conversationStore.currentId
-        const queued = await localQueue.enqueue(content, thinking)
+        const queued = await localQueue.enqueue(content, thinking, attachments)
 
         if (!queued) {
             saveDraft(`nexoracode:${conversationId}`, content)
@@ -1387,6 +1472,13 @@
             if (conversationId === conversationStore.currentId) {
                 chatInputRef.value?.fillDraft(content)
             }
+
+            return
+        }
+
+        // 入队成功：附件已随队列项保存，清空输入区附件条
+        if (attachments.length > 0) {
+            pendingAttachments.value = []
         }
     }
 
@@ -1398,7 +1490,7 @@
         toolsMode: string
     }): Promise<void> {
         // 附件随消息快照,进入队列/发送后清空输入区附件条(对齐原版发送后 reset files)
-        const attachments = isNexoraCode ? [] : pendingAttachments.value.slice()
+        const attachments = pendingAttachments.value.slice()
         const sendOptions = isNexoraCode
             ? { ...options, enableWebSearch: false, enableTools: true, toolsMode: 'force' }
             : options
@@ -1407,7 +1499,7 @@
         // 跨会话发送(已切到其他对话)直接发起新流,并发进行
         if (conversationStore.currentConversationGenerating) {
             if (isNexoraCode) {
-                await enqueueLocalMessage(content, options.enableThinking)
+                await enqueueLocalMessage(content, options.enableThinking, attachments)
 
                 return
             }
@@ -1432,7 +1524,7 @@
 
             if (conversationStore.currentConversationGenerating) {
                 if (isNexoraCode) {
-                    await enqueueLocalMessage(content, options.enableThinking)
+                    await enqueueLocalMessage(content, options.enableThinking, attachments)
 
                     return
                 }
@@ -1765,7 +1857,17 @@
         }
 
         if (isNexoraCode && chunk.type === 'queue_turn_start') {
-            conversationStore.beginQueuedStream(state.conversationId, String(chunk.message || ''), Number(chunk.user_index), Number(chunk.assistant_index))
+            const queuedAttachments = Array.isArray(chunk.attachments)
+                ? chunk.attachments as AttachmentInput[]
+                : []
+
+            conversationStore.beginQueuedStream(
+                state.conversationId,
+                String(chunk.message || ''),
+                Number(chunk.user_index),
+                Number(chunk.assistant_index),
+                queuedAttachments,
+            )
             state.timing = readLocalBadgeTiming(conversationStore.pendingStreams[state.conversationId]?.assistant)
             state.generationStartedAt = 0
             state.phase = 'streaming'
@@ -2918,6 +3020,9 @@
         if (isNexoraCode) {
             window.addEventListener(NEXORACODE_TOOL_AUTO_EXPAND_REFRESH_EVENT, handleLocalToolAutoExpandRefresh)
 
+            // 桌面端拖入文件：路径由顶层拖放接收器取得后转发进来
+            stopLocalFileDrop = listenLocalFileDrop(handleLocalFilesDropped)
+
             // 订阅本地任务事件流：发现云端下发等「本地没有流句柄」的任务，
             // 侧栏标运行状态；当前会话开始运行时立即接管它的流。
             registerTaskStartedHandler((info) => {
@@ -2929,6 +3034,9 @@
         }
 
         void loadLocalToolAutoExpand()
+
+        // 子代理面板宽度偏好:与侧边栏折叠状态一样走后端权威存储,重启后仍生效
+        void initSubagentPanelWidth()
 
         // Learning 偏好预取（不阻塞主流程，决定侧栏品牌栏是否显示 Learning）
         void refreshLearningPreference()
@@ -3055,6 +3163,8 @@
             window.removeEventListener(NEXORACODE_TOOL_AUTO_EXPAND_REFRESH_EVENT, handleLocalToolAutoExpandRefresh)
             registerTaskStartedHandler(null)
             stopLocalTaskWatcher()
+            stopLocalFileDrop?.()
+            stopLocalFileDrop = null
         }
         if (!isNexoraCode) {
             window.removeEventListener('nexora:preferences-updated', handlePreferencesUpdated)

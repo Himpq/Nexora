@@ -10,15 +10,19 @@
  */
 
 import { apiFetch } from './client'
+import type { InferenceLimit, InferenceUsage } from './papi-limits'
 
 export interface UserApiKey {
     id: string
     name: string
     key_preview: string
-    created_at?: number
-    expires_at?: number
+    created_at?: string | number
+    expires_at?: string | number
     expire_option?: string
-    permissions?: string[]
+    /** 后端权限为 key→启用 的布尔映射(如 model_inference: false),不是字符串数组 */
+    permissions?: Record<string, boolean>
+    inference_limit?: InferenceLimit
+    inference_usage?: InferenceUsage
 }
 
 export interface ExpireOption {
@@ -64,7 +68,8 @@ export async function listUserApiKeys(): Promise<{
 export async function createUserApiKey(options: {
     name: string
     expire?: string
-    permissions?: string[]
+    permissions?: Record<string, boolean>
+    inferenceLimit?: InferenceLimit
 }): Promise<{ key: UserApiKey; plainKey: string }> {
     const data = await apiFetch<UserApiKeyMutationResponse>('/api/user/papi-keys', {
         method: 'POST',
@@ -72,6 +77,7 @@ export async function createUserApiKey(options: {
             name: options.name,
             expire: options.expire,
             permissions: options.permissions,
+            inference_limit: options.inferenceLimit,
         }),
     })
 
@@ -89,7 +95,8 @@ export async function createUserApiKey(options: {
 export async function updateUserApiKey(keyId: string, options: {
     name?: string
     expire?: string
-    permissions?: string[]
+    permissions?: Record<string, boolean>
+    inferenceLimit?: InferenceLimit
 }): Promise<UserApiKey> {
     const data = await apiFetch<UserApiKeyMutationResponse>(`/api/user/papi-keys/${encodeURIComponent(keyId)}`, {
         method: 'POST',
@@ -97,6 +104,7 @@ export async function updateUserApiKey(keyId: string, options: {
             name: options.name,
             expire: options.expire,
             permissions: options.permissions,
+            inference_limit: options.inferenceLimit,
         }),
     })
 

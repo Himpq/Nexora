@@ -123,8 +123,34 @@ interface PendingStream {
 }
 
 /** 跨刷新活动流快照(sessionStorage 持久化结构) */
-// TK mini 基数刷新序号:并发刷新(快速切换/连发)时只采纳最后一次结果
+// TK mini 基数刷新序号:并发刷新(快速连发/连发)时只采纳最后一次结果
 let tokenMiniRefreshSeq = 0
+
+/**
+ * 把待发送附件转成消息 metadata 里的展示结构。
+ *
+ * 本地文件（NexoraCode 拖入）只有磁盘路径，没有可访问 URL；
+ * 沙箱文件才合成下载链接。MessageItem 按 local_path 分支渲染文件胶囊。
+ */
+function buildOptimisticAttachments(attachments: AttachmentInput[]): Array<Record<string, unknown>> {
+    return attachments.map((att) => {
+        const downloadUrl = att.sandbox_path
+            ? `/api/files/download?file_ref=${encodeURIComponent(att.sandbox_path)}&inline=1`
+            : ''
+
+        return {
+            type: att.type || 'sandbox_file',
+            name: att.name || att.original_name || 'attachment',
+            mime: '',
+            url: downloadUrl,
+            asset_url: downloadUrl,
+            sandbox_path: att.sandbox_path || '',
+            stored_path: att.stored_path || '',
+            local_path: String(att.local_path || '').trim(),
+            size: att.size,
+        }
+    })
+}
 
 export const useConversationStore = defineStore('conversation', {
     state: (): ConversationState => ({
@@ -501,21 +527,10 @@ export const useConversationStore = defineStore('conversation', {
                 index: nextIndex,
                 role: 'user',
                 content: userContent,
-                // 附件乐观展示：ChatView 已按沙箱路径快照，MessageItem 通过 metadata.attachments 渲染
-                ...(attachments.length > 0 ? {
-                    metadata: {
-                        attachments: attachments.map((att) => ({
-                            type: att.type || 'sandbox_file',
-                            name: att.name || att.original_name || 'attachment',
-                            mime: '',
-                            url: att.sandbox_path ? `/api/files/download?file_ref=${encodeURIComponent(att.sandbox_path)}&inline=1` : '',
-                            asset_url: att.sandbox_path ? `/api/files/download?file_ref=${encodeURIComponent(att.sandbox_path)}&inline=1` : '',
-                            sandbox_path: att.sandbox_path || '',
-                            stored_path: att.stored_path || '',
-                            size: att.size,
-                        })),
-                    },
-                } : {}),
+                // 附件乐观展示：发送瞬间服务端还没回写历史，先用本地快照渲染。
+                ...(attachments.length > 0
+                    ? { metadata: { attachments: buildOptimisticAttachments(attachments) } }
+                    : {}),
             }
 
             // pending 驱动回复气泡尾部闪烁 ●(思考/等待首 token 动画,见 legacy style.css
@@ -687,7 +702,13 @@ export const useConversationStore = defineStore('conversation', {
         },
 
         /** 同一传输流中的下一条队列消息：按服务端索引切换助手缓冲，不结束传输。 */
-        beginQueuedStream(conversationId: string, content: string, userIndex: number, assistantIndex: number): void {
+        beginQueuedStream(
+            conversationId: string,
+            content: string,
+            userIndex: number,
+            assistantIndex: number,
+            attachments: AttachmentInput[] = [],
+        ): void {
             const previous = this.pendingStreams[conversationId]
 
             if (previous) {
@@ -695,7 +716,12 @@ export const useConversationStore = defineStore('conversation', {
                 previous.assistant.outputFinished = true
             }
 
-            const userMessage: ChatMessage = { index: userIndex, role: 'user', content }
+            const userMessage: ChatMessage = {
+                index: userIndex,
+                role: 'user',
+                content,
+                ...(attachments.length > 0 ? { metadata: { attachments: buildOptimisticAttachments(attachments) } } : {}),
+            }
             const assistant: ChatMessage = {
                 index: assistantIndex,
                 role: 'assistant',

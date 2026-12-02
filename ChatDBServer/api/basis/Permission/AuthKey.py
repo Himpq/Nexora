@@ -24,6 +24,12 @@ import secrets
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from basis.InferenceLimit import (
+    DEFAULT_INFERENCE_LIMIT,
+    INFERENCE_LIMIT_PERIODS,
+    normalize_inference_limit,
+)
+
 # ─── 权限模型（统一 PAPI / Public API 权限）───────────────────────────────
 PERMISSION_DEFAULTS: Dict[str, bool] = {
     "model_inference": True,
@@ -180,6 +186,7 @@ def normalize_record(raw: Any) -> Optional[Dict[str, Any]]:
         "expire_option": str(raw.get("expire_option") or "forever").strip().lower() or "forever",
         "last_regenerated_at": str(raw.get("last_regenerated_at") or "").strip(),
         "permissions": normalize_permissions(raw.get("permissions")),
+        "inference_limit": normalize_inference_limit(raw.get("inference_limit")),
         "scope": str(raw.get("scope") or "").strip().lower(),
         "owner": str(raw.get("owner") or "").strip(),
         "last_used_at": str(raw.get("last_used_at") or "").strip(),
@@ -257,6 +264,7 @@ def build_key_state(record: Dict[str, Any]) -> Dict[str, Any]:
         "is_expired": bool(is_expired),
         "expires_in_seconds": expires_in_seconds,
         "permissions": normalize_permissions(record.get("permissions")),
+        "inference_limit": normalize_inference_limit(record.get("inference_limit")),
         "scope": str(record.get("scope") or "").strip().lower(),
         "owner": str(record.get("owner") or "").strip(),
         "last_used_at": str(record.get("last_used_at") or "").strip(),

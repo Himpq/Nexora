@@ -10,6 +10,7 @@
  */
 
 import { apiFetch } from './client'
+import type { InferenceLimit, InferenceUsage } from './papi-limits'
 
 export interface PublicApiKey {
     id: string
@@ -28,6 +29,8 @@ export interface PublicApiKey {
     last_regenerated_by?: string
     last_used_at?: string
     permissions?: Record<string, boolean>
+    inference_limit?: InferenceLimit
+    inference_usage?: InferenceUsage
     [key: string]: unknown
 }
 
@@ -154,6 +157,7 @@ export async function savePublicApiKeySettings(keyId: string, patch: {
     owner?: string
     permissions?: Record<string, boolean>
     expire?: string
+    inference_limit?: InferenceLimit
 }): Promise<void> {
     const data = await apiFetch<{ success: boolean; message?: string }>('/api/admin/auth/public-api/settings', {
         method: 'POST',

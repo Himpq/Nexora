@@ -108,6 +108,16 @@
             statisticsToggle.setAttribute("aria-expanded", "true");
         }
 
+        /**
+         * 首次进入统计页时才拉用量数据：设置窗口打开即请求会拖慢首屏，
+         * 而多数用户不会看统计页。重复进入由 usage-heap.js 内部去重。
+         */
+        function initUsageHeap() {
+            if (window.NcUsageHeap) {
+                window.NcUsageHeap.init();
+            }
+        }
+
         function setActiveNav(view) {
             navItems.forEach(function (item) {
                 var active = String(item.dataset.view || "") === view;
@@ -122,11 +132,22 @@
             });
         }
 
+        /** 统计分组下的子页:进入任一子页都要展开分组 */
+        var STATISTICS_VIEWS = ["token-usage", "statistics"];
+
+        function isStatisticsView(view) {
+            return STATISTICS_VIEWS.indexOf(view) >= 0;
+        }
+
         function scrollToView(view) {
             var target = $("view-" + view);
 
-            if (view === "statistics") {
+            if (isStatisticsView(view)) {
                 expandStatisticsGroup();
+            }
+
+            if (view === "token-usage") {
+                initUsageHeap();
             }
 
             target.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -165,8 +186,12 @@
 
             var view = current.id.slice("view-".length);
 
-            if (view === "statistics" && currentView !== "statistics") {
+            if (isStatisticsView(view) && currentView !== view) {
                 expandStatisticsGroup();
+            }
+
+            if (view === "token-usage" && currentView !== view) {
+                initUsageHeap();
             }
 
             setActiveNav(view);

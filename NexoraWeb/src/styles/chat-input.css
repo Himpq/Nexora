@@ -359,6 +359,50 @@
     color: var(--color-danger-text);
 }
 
+/* ------------------------------------------------------------
+ * 待发送附件卡片紧凑尺寸
+ * legacy 的 340px 宽 / 64px 高 / 48px 媒体区在单行横向滚动条里过于臃肿,
+ * 一屏只能放两张,这里整体收一档:媒体区 48→34,卡片高度 64→46,标题 15→13。
+ * 只作用于输入坞附件条,消息气泡里的胶囊不受影响。
+ * ------------------------------------------------------------ */
+#nexora-app .input-attachments .upload-preview-card {
+    gap: 8px;
+    width: min(220px, 100%);
+    min-height: 46px;
+    border-radius: 12px;
+    padding: 6px 26px 6px 6px;
+}
+
+#nexora-app .input-attachments .upload-preview-media {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+}
+
+#nexora-app .input-attachments .upload-preview-media i {
+    font-size: 16px;
+}
+
+#nexora-app .input-attachments .upload-preview-body {
+    gap: 2px;
+}
+
+#nexora-app .input-attachments .upload-preview-title {
+    font-size: 13px;
+}
+
+#nexora-app .input-attachments .upload-preview-meta {
+    font-size: 11px;
+}
+
+#nexora-app .input-attachments .upload-preview-remove {
+    top: 5px;
+    right: 5px;
+    width: 16px;
+    height: 16px;
+    font-size: 10px;
+}
+
 /* 暗色:令牌已切换,这里仅对 is-file 媒体区做二次加深,避免浅灰媒体在深底上发白 */
 [data-theme='dark'] #nexora-app .upload-preview-card.is-file {
     border-color: var(--color-border);

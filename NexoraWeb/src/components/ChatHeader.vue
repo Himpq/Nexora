@@ -42,6 +42,24 @@
                     empty-label="这台电脑没有可用模型"
                 />
                 <ModelSelect v-else :models="models" />
+
+                <!--
+                    子代理入口:常驻在模型选择右侧,点击展开右侧子代理面板。
+                    没有这个入口时,只能靠工具行上的 chip 进入,派发记录被滚动淹没后就找不到了。
+                -->
+                <button
+                    v-if="nexoracode && view === 'chat'"
+                    type="button"
+                    class="btn-icon nc-subagent-entry"
+                    :class="{ 'is-active': subagentOpen }"
+                    title="子代理"
+                    aria-label="子代理"
+                    :aria-expanded="subagentOpen"
+                    @click="emit('toggle-subagent')"
+                >
+                    <i class="fa-solid fa-robot" aria-hidden="true"></i>
+                    <span v-if="subagentRunningCount > 0" class="nc-subagent-entry-badge">{{ subagentRunningCount }}</span>
+                </button>
             </template>
         </div>
 
@@ -137,6 +155,7 @@
     import { useNotificationStore } from '@/stores/notification'
     import { remoteStore } from '@/stores/remote'
     import { closePopover, openPopover, overlay } from '@/ui/overlay'
+    import { subagentPanel } from '@/ui/subagentPanel'
 
     import ModelSelect from './ModelSelect.vue'
     import NotificationPanel from './NotificationPanel.vue'
@@ -150,6 +169,8 @@ const emit = defineEmits<{
     'open-mail': []
     /** 从覆盖视图返回聊天 */
     'back-to-chat': []
+    /** 展开/收起右侧子代理面板 */
+    'toggle-subagent': []
 }>()
 
     const props = withDefaults(defineProps<{
@@ -200,6 +221,14 @@ const emit = defineEmits<{
 
     /** 面板打开状态:由浮层协调器管理 */
     const notificationOpen = computed(() => overlay.popover === 'notification')
+
+    /** 子代理面板是否展开(常驻挤压面板,不参与浮层协调器) */
+    const subagentOpen = computed(() => subagentPanel.open)
+
+    /** 执行中的子代理数量,用于入口按钮上的角标 */
+    const subagentRunningCount = computed(
+        () => subagentPanel.items.filter((item) => item.running).length,
+    )
 
     /** 邮件视图打开状态(内容级视图,互斥由浮层协调器保证) */
     const mailOpen = computed(() => overlay.view === 'mail')

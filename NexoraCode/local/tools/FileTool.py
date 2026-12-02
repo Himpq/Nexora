@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ..Tool import LocalTool, ToolContext
 from . import FileOpsCore as core
+from . import ImageFile
 
 
 DEFAULT_READ_CHAR_LIMIT = 2000
@@ -27,6 +28,8 @@ class FileReadTool(LocalTool):
     name = "local_file_read"
     description = (
         "读取用户本地计算机上指定文件的内容（NexoraCode 本地工具）。"
+        "读取 png/jpg/jpeg/gif/webp/bmp 图片时不会返回文本，而是返回图片元信息，"
+        "系统会把原图附到模型请求；若当前模型不支持图片输入，工具结果会带回服务商的原始错误。"
         "可读取全文，也可使用 start_line/end_line 按行读取，或使用 offset/limit 按字符读取。"
         "两种范围不能混用。"
         "范围参数可单独提供：start_line 单独提供表示从该行读到文件末尾；"
@@ -81,6 +84,36 @@ class FileReadTool(LocalTool):
 
         if not p.is_file():
             return {"success": False, "error": f"Not a file: {path}"}
+
+        image_mime = ImageFile.detect_image_mime(p)
+
+        if image_mime:
+            requested_range = any(
+                args.get(key) is not None
+                for key in ("start_line", "end_line", "offset", "limit")
+            )
+
+            if requested_range:
+                return {
+                    "success": False,
+                    "error": "图片文件不支持按行/字符范围读取；请直接 local_file_read(path) 读取整张图片。",
+                }
+
+            try:
+                stat_result = p.stat()
+
+                return {
+                    "success": True,
+                    "content_type": "image",
+                    "path": str(p),
+                    "resolved_path": str(p.resolve()),
+                    "mime": image_mime,
+                    "size": stat_result.st_size,
+                    "sha256": ImageFile.sha256_file(p),
+                    "message": "图片已读取，系统会把原图附到模型请求中。",
+                }
+            except Exception as e:
+                return {"success": False, "error": str(e)}
 
         try:
             content, raw_content = core.read_text_with_raw(p, encoding)
@@ -213,14 +246,28 @@ class FileWriteTool(LocalTool):
             core.raise_if_cancelled(context.cancelled)
 
             with core.get_file_lock(p):
+                # 覆盖写入前先取旧内容，用于生成 diff 与统计；文件不存在时旧内容为空。
+                original = ""
+                old_raw_content = b""
+
+                if p.exists():
+                    original, old_raw_content = core.read_text_with_raw(p, encoding)
+
                 core.write_bytes_atomic(p, raw_content, cancel_checker=context.cancelled)
+
+            diff_text = core.build_preview_diff(p, original, content)
+            stats = core.count_diff_lines(diff_text)
 
             return {
                 "success": True,
+                "changed": content != original,
                 "path": str(p),
                 "encoding": encoding,
                 "bytes_written": len(raw_content),
-                "sha256": core.sha256_bytes(raw_content),
+                "old_sha256": core.sha256_bytes(old_raw_content),
+                "new_sha256": core.sha256_bytes(raw_content),
+                "diff": diff_text,
+                **stats,
             }
         except Exception as e:
             if str(e) == "stream_cancelled":

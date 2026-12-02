@@ -1,4 +1,5 @@
 import { computed, shallowRef, watch, type Ref } from 'vue'
+import type { AttachmentInput } from '@/api/attachments'
 import { NexoraCodeQueueApi, type LocalQueueState } from '@/api/nexoracodeQueue'
 import {
     applySharedQueueState,
@@ -119,7 +120,8 @@ export function useNexoraCodeQueue(
         busy,
         refresh,
         handleChunk,
-        enqueue: (message: string, thinking: boolean) => mutate((id) => api.value.enqueue(id, message, thinking)),
+        enqueue: (message: string, thinking: boolean, attachments: AttachmentInput[] = []) =>
+            mutate((id) => api.value.enqueue(id, message, thinking, attachments)),
         edit: (itemId: string, message: string) => mutate((id) => api.value.edit(id, itemId, message)),
         remove: (itemId: string) => mutate((id) => api.value.remove(id, itemId)),
         steer: (itemId: string) => mutate((id) => api.value.steer(id, itemId)),

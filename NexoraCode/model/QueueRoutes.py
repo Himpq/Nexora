@@ -77,7 +77,12 @@ def message_queue():
     body = body if isinstance(body, dict) else {}
 
     try:
-        queue_store.enqueue(conversation_id, body.get("message"), body.get("enable_thinking"))
+        queue_store.enqueue(
+            conversation_id,
+            body.get("message"),
+            body.get("enable_thinking"),
+            attachments=body.get("user_attachments"),
+        )
         state = queue_store.snapshot(conversation_id)
         _publish_queue_state(conversation_id, state)
         return jsonify({"success": True, **state})

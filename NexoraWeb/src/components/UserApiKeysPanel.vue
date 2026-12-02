@@ -54,6 +54,22 @@
                     <SettingExpirySlider v-model="detailExpire" :options="expireSliderOptions" />
                 </div>
                 <div class="gddp-form-field">
+                    <label>模型推理限额</label>
+                    <div class="papi-quota-row">
+                        <SettingSelect v-model="detailLimitPeriod" :options="limitPeriodOptions" width="110px" />
+                        <input
+                            v-model.number="detailLimitTokens"
+                            class="gddp-input papi-quota-input"
+                            type="number"
+                            min="0"
+                            step="1000"
+                            placeholder="0 表示不限制"
+                        >
+                        <span class="papi-quota-unit">tokens</span>
+                    </div>
+                    <div class="papi-quota-usage">{{ detailUsageText }}</div>
+                </div>
+                <div class="gddp-form-field">
                     <label>权限</label>
                     <div class="gddp-permission-grid">
                         <label
@@ -107,6 +123,21 @@
             <SettingExpirySlider v-model="createExpire" :options="expireSliderOptions" />
         </div>
         <div class="gddp-form-field">
+            <label>模型推理限额</label>
+            <div class="papi-quota-row">
+                <SettingSelect v-model="createLimitPeriod" :options="limitPeriodOptions" width="110px" />
+                <input
+                    v-model.number="createLimitTokens"
+                    class="gddp-input papi-quota-input"
+                    type="number"
+                    min="0"
+                    step="1000"
+                    placeholder="0 表示不限制"
+                >
+                <span class="papi-quota-unit">tokens</span>
+            </div>
+        </div>
+        <div class="gddp-form-field">
             <label>权限</label>
             <div class="gddp-permission-grid">
                 <label
@@ -156,11 +187,13 @@
     } from '@/api/user-keys'
     import { showConfirm } from '@/stores/confirm'
     import { showError, showToast } from '@/stores/notify'
+    import { buildInferenceLimit, describeInferenceUsage } from '@/api/papi-limits'
 
     import Modal from '@/ui/Modal.vue'
     import AdminPanel from '@/ui/AdminPanel.vue'
     import SettingActionRow from '@/ui/settings/SettingActionRow.vue'
     import SettingExpirySlider from '@/ui/settings/SettingExpirySlider.vue'
+    import SettingSelect from '@/ui/settings/SettingSelect.vue'
 
     const keys = ref<UserApiKey[]>([])
     const expireOptions = ref<ExpireOption[]>([])
@@ -172,6 +205,8 @@
     const createName = ref('')
     const createExpire = ref('forever')
     const createPermissions = reactive<Record<string, boolean>>({})
+    const createLimitPeriod = ref<'total' | 'daily' | 'monthly'>('monthly')
+    const createLimitTokens = ref<number | string>(0)
 
     const plainKeyOpen = ref(false)
     const plainKey = ref('')
@@ -179,6 +214,15 @@
     const detailName = ref('')
     const detailExpire = ref('forever')
     const detailPermissions = reactive<Record<string, boolean>>({})
+    const detailLimitPeriod = ref<'total' | 'daily' | 'monthly'>('monthly')
+    const detailLimitTokens = ref<number | string>(0)
+
+    /** 模型推理限额周期选项 */
+    const limitPeriodOptions = [
+        { value: 'total', label: '累计' },
+        { value: 'daily', label: '每日' },
+        { value: 'monthly', label: '每月' },
+    ]
 
     const selectedKey = computed(() => {
         return keys.value.find((key) => key.id === selectedId.value) || null
@@ -189,6 +233,11 @@
         return expireOptions.value.map((option) => ({ value: option.id, label: option.label }))
     })
 
+    /** 详情限额用法说明 */
+    const detailUsageText = computed(() => {
+        return describeInferenceUsage(selectedKey.value?.inference_usage, detailLimitTokens.value)
+    })
+
     onMounted(() => {
         void load()
     })
@@ -197,9 +246,11 @@
     watch(selectedKey, (key) => {
         detailName.value = key ? key.name : ''
         detailExpire.value = key?.expire_option || 'forever'
+        detailLimitPeriod.value = key?.inference_limit?.period || 'monthly'
+        detailLimitTokens.value = Number(key?.inference_limit?.tokens || 0)
 
         for (const permKey of Object.keys(permissionLabels.value)) {
-            detailPermissions[permKey] = Array.isArray(key?.permissions) ? key.permissions.includes(permKey) : true
+            detailPermissions[permKey] = Boolean(key?.permissions?.[permKey] ?? true)
         }
     })
 
@@ -218,10 +269,9 @@
             expireOptions.value = data.expireOptions
             permissionLabels.value = data.permissionLabels
 
-            // 初始化创建权限默认全选
+            // 初始化创建权限默认全选;详情权限由 watch(selectedKey) 从后端记录同步
             for (const key of Object.keys(data.permissionLabels)) {
                 createPermissions[key] = true
-                detailPermissions[key] = true
             }
 
             // 自动选中第一个 Key(对齐原版 applyPayload)
@@ -239,17 +289,23 @@
         selectedId.value = keyId
     }
 
-    /** 收集勾选的权限键 */
-    function collectPermissions(source: Record<string, boolean>): string[] {
-        return Object.entries(source)
-            .filter(([, enabled]) => enabled)
-            .map(([key]) => key)
+    /** 收集权限为 key→启用 的映射(后端 normalize_permissions 只接受 dict,数组会被当作全开) */
+    function collectPermissions(source: Record<string, boolean>): Record<string, boolean> {
+        const permissions: Record<string, boolean> = {}
+
+        for (const key of Object.keys(permissionLabels.value)) {
+            permissions[key] = Boolean(source[key])
+        }
+
+        return permissions
     }
 
-    /** 打开创建弹窗(默认永久 + 权限全选) */
+    /** 打开创建弹窗(默认永久 + 权限全选 + 不限额) */
     function openCreate(): void {
         createName.value = ''
         createExpire.value = 'forever'
+        createLimitPeriod.value = 'monthly'
+        createLimitTokens.value = 0
 
         for (const key of Object.keys(permissionLabels.value)) {
             createPermissions[key] = true
@@ -273,6 +329,7 @@
                 name,
                 expire: createExpire.value,
                 permissions: collectPermissions(createPermissions),
+                inferenceLimit: buildInferenceLimit(createLimitPeriod.value, createLimitTokens.value),
             })
 
             createOpen.value = false
@@ -306,6 +363,7 @@
                 name,
                 expire: detailExpire.value,
                 permissions: collectPermissions(detailPermissions),
+                inferenceLimit: buildInferenceLimit(detailLimitPeriod.value, detailLimitTokens.value),
             })
 
             showToast('已保存', 'success')
@@ -389,21 +447,29 @@
         }
     }
 
-    /** 时间格式化(对齐原版 formatDateTime) */
-    function formatDateTime(value: number | undefined): string {
-        const n = Number(value || 0)
+    /** 时间格式化(兼容后端的 ISO 字符串与历史秒/毫秒时间戳) */
+    function formatDateTime(value: string | number | undefined): string {
+        const text = String(value ?? '').trim()
 
-        if (!n) {
+        if (!text) {
             return ''
         }
 
-        try {
-            const ms = n > 1000000000000 ? n : n * 1000
+        let ms = Number.NaN
 
-            return new Date(ms).toLocaleString()
-        } catch {
+        if (/^\d+$/.test(text)) {
+            const numeric = Number(text)
+
+            ms = numeric > 1000000000000 ? numeric : numeric * 1000
+        } else {
+            ms = Date.parse(text)
+        }
+
+        if (!Number.isFinite(ms)) {
             return ''
         }
+
+        return new Date(ms).toLocaleString()
     }
 
     defineExpose({
@@ -411,3 +477,29 @@
         load,
     })
 </script>
+
+<style scoped>
+    .papi-quota-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .papi-quota-input {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .papi-quota-unit {
+        flex: none;
+        color: var(--color-text-secondary);
+        font-size: 12px;
+    }
+
+    .papi-quota-usage {
+        margin-top: 6px;
+        color: var(--color-text-secondary);
+        font-size: 12px;
+        line-height: 1.5;
+    }
+</style>
