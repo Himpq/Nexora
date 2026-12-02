@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ToolDiffView 验证</title>
+<link rel="stylesheet" href="/static/nexoracode/nexoracode.css">
+<style>
+    body { margin: 0; padding: 24px; background: #1e1e1e; }
+    .wrap { max-width: 780px; }
+    .tool-output { max-height: 320px; overflow: auto; padding: 12px; border: 1px solid #3a3a3a; border-radius: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap"><div class="tool-output" id="host"></div></div>
+<script type="module">
+    import { readToolDiff } from '/src/stream/toolDiff.ts'
+
+    const markdown = [
+        '## File Modified Success', '',
+        '- File: `NexoraCode/ui/usage-heap.css`',
+        '- Changed: yes',
+        '- Edits: 2',
+        '- Hunks: 1',
+        '- Lines: +7 / -3',
+        '- SHA256: `8b8f5852f70d0daf` -> `ab7eb50739effbf2`', '',
+        '### Result Diff', '',
+        '```diff',
+        '@@ -126,6 +126,10 @@',
+        ' .usage-heap-block.is-today {',
+        '     box-shadow: inset 0 0 0 1px rgba(91, 141, 239, 0.9);',
+        ' }',
+        '-',
+        '-/* 当天格子 */',
+        '-/* 不用动画 */',
+        '+/* 今天标记 */',
+        '+/* 用描边 */',
+        '+.usage-heap-week.is-today {',
+        '+    box-shadow: 0 0 0 1px rgba(91, 141, 239, 0.55);',
+        '+}',
+        '```',
+    ].join('\n')
+
+    const diff = readToolDiff(markdown)
+    const host = document.getElementById('host')
+
+    let max = 0
+    diff.lines.forEach(l => { max = Math.max(max, l.oldLine || 0, l.newLine || 0) })
+    const gutterWidth = Math.max(2, String(max).length) + 'ch'
+
+    function lineNumber(line) {
+        const v = line.kind === 'remove' ? line.oldLine : line.newLine
+        return v === null ? '' : String(v)
+    }
+
+    const root = document.createElement('div')
+    root.className = 'tool-diff'
+
+    const head = document.createElement('div')
+    head.className = 'tool-diff-head'
+    head.innerHTML = '<span class="tool-diff-file">' + diff.meta.file + '</span>'
+        + '<span class="tool-diff-stats">'
+        + '<span class="tool-diff-stat tool-diff-stat-add">+' + diff.added + '</span>'
+        + '<span class="tool-diff-stat tool-diff-stat-remove">-' + diff.removed + '</span></span>'
+    root.appendChild(head)
+
+    const meta = document.createElement('div')
+    meta.className = 'tool-diff-meta'
+    meta.innerHTML = '<span class="tool-diff-meta-item"><span class="tool-diff-meta-key">SHA256</span>'
+        + '<code class="tool-diff-hash">' + diff.meta.oldHash.slice(0, 8) + '</code>'
+        + '<span class="tool-diff-arrow">→</span>'
+        + '<code class="tool-diff-hash">' + diff.meta.newHash.slice(0, 8) + '</code></span>'
+        + '<span class="tool-diff-meta-item"><span class="tool-diff-meta-key">Edits</span><span>' + diff.meta.edits + '</span></span>'
+        + '<span class="tool-diff-meta-item"><span class="tool-diff-meta-key">Hunks</span><span>' + diff.meta.hunks + '</span></span>'
+    root.appendChild(meta)
+
+    const body = document.createElement('div')
+    body.className = 'tool-diff-body'
+
+    diff.lines.forEach(line => {
+        const row = document.createElement('div')
+        row.className = 'tool-diff-line is-' + line.kind
+
+        const g = document.createElement('span')
+        g.className = 'tool-diff-gutter'
+        g.style.width = gutterWidth
+        g.textContent = lineNumber(line)
+
+        const mark = document.createElement('span')
+        mark.className = 'tool-diff-mark'
+        mark.textContent = line.kind === 'add' ? '+' : line.kind === 'remove' ? '-' : ''
+
+        const text = document.createElement('span')
+        text.className = 'tool-diff-text'
+        text.textContent = line.text
+
+        row.append(g, mark, text)
+        body.appendChild(row)
+    })
+
+    root.appendChild(body)
+    host.appendChild(root)
+
+    window.__ready = true
+</script>
+</body>
+</html>
