@@ -1,0 +1,53 @@
+/* ============ 功能列表 ============ */
+.feature-list {
+    display: flex;
+    max-width: 1280px;
+    flex-direction: column;
+    gap: clamp(72px, 8vw, 128px);
+    margin-inline: auto;
+    padding: 32px 20px 112px;
+}
+
+/* ============ 单行：文字 5 份，展示台 7 份 ============ */
+.feature-row {
+    display: grid;
+    align-items: center;
+    gap: 36px;
+}
+
+.feature-row__title {
+    color: #0f172a;
+    font-size: clamp(28px, 3.2vw, 42px);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.035em;
+}
+
+.feature-row__desc {
+    max-width: 440px;
+    margin-top: 16px;
+    color: #475569;
+    font-size: 16.5px;
+    line-height: 1.8;
+}
+
+@media (min-width: 768px) {
+    .feature-list {
+        padding-inline: 40px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .feature-row {
+        grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+        gap: 64px;
+    }
+
+    .feature-row--reverse {
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    }
+
+    .feature-row--reverse .feature-row__text {
+        order: 2;
+    }
+}

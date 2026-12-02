@@ -1,0 +1,30 @@
+/* ============ 部署区：浅灰底板衬托深色终端 ============ */
+.deploy-section {
+    padding: 0 20px 128px;
+}
+
+.deploy-section__inner {
+    display: grid;
+    max-width: 1240px;
+    align-items: center;
+    gap: 48px;
+    margin-inline: auto;
+    padding: clamp(32px, 5vw, 72px);
+    border-radius: clamp(20px, 3vw, 36px);
+    background:
+        radial-gradient(50% 80% at 0% 0%, #e3ebff 0%, transparent 70%),
+        #f1f3f6;
+}
+
+@media (min-width: 768px) {
+    .deploy-section {
+        padding-inline: 40px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .deploy-section__inner {
+        grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+        gap: 64px;
+    }
+}

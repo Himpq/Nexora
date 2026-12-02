@@ -1,0 +1,10 @@
+.particle-field {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+
+    /* 边缘淡出，让粒子融进白色背景 */
+    mask-image: radial-gradient(ellipse 75% 70% at 50% 42%, #000 40%, transparent 100%);
+}

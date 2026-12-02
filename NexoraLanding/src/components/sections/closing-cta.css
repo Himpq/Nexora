@@ -1,0 +1,40 @@
+/* ============ 收尾行动号召 ============ */
+.closing-cta {
+    position: relative;
+    overflow: hidden;
+    border-top: 1px solid #eceef1;
+    background: #fff;
+}
+
+.closing-cta__inner {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    max-width: 900px;
+    flex-direction: column;
+    align-items: center;
+    margin-inline: auto;
+    padding: 160px 20px;
+    text-align: center;
+    pointer-events: none;
+}
+
+.closing-cta__inner a {
+    pointer-events: auto;
+}
+
+.closing-cta__title {
+    color: #121317;
+    font-size: clamp(40px, 7vw, 88px);
+    font-weight: 600;
+    line-height: 1.04;
+    letter-spacing: -0.045em;
+}
+
+.closing-cta__desc {
+    max-width: 520px;
+    margin-top: 24px;
+    color: #5f6368;
+    font-size: 17px;
+    line-height: 1.7;
+}

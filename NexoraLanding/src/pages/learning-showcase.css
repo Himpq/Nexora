@@ -1,0 +1,44 @@
+/* 与其他产品页的功能窗口采用相同的内部画布比例。 */
+.learning-dashboard .mock-dashboard-grid {
+    min-height: 558px;
+}
+
+.learning-dashboard .mock-dashboard-grid > section {
+    display: flex;
+    flex-direction: column;
+}
+
+.learning-course-grid {
+    flex: 1;
+    grid-auto-rows: 1fr;
+}
+
+.learning-course-card {
+    display: flex;
+    flex-direction: column;
+}
+
+.learning-course-hours {
+    margin-top: 24px;
+}
+
+.learning-course-progress {
+    margin-top: auto;
+}
+
+.learning-pipeline {
+    display: flex;
+    min-height: 560px;
+    flex-direction: column;
+}
+
+.learning-pipeline > div:first-child {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.learning-graph-canvas {
+    height: 496px;
+}

@@ -1,0 +1,34 @@
+/* SampleWindow 固定内部画布尺寸，所有窗口保留完整桌面布局。 */
+.mock-responsive-sidebar,
+.mock-reader-quiz,
+.mock-reader-progress {
+    display: flex;
+}
+
+.mock-reader-outline {
+    display: block;
+}
+
+.mock-reader-chapter {
+    display: inline;
+}
+
+.mock-permission-row {
+    grid-template-columns: minmax(140px, 1fr) minmax(200px, 280px);
+}
+
+.mock-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(240px, 32%);
+}
+
+.mock-pairing-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.mock-task-layout {
+    grid-template-columns: minmax(160px, 220px) minmax(0, 1fr);
+}
+
+.mock-mail-window {
+    min-height: 510px;
+}

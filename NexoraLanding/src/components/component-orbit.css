@@ -1,0 +1,299 @@
+.component-orbit {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
+    align-items: center;
+    gap: 32px;
+    margin-top: 32px;
+    border-top: 1px solid #eceef1;
+    border-bottom: 1px solid #eceef1;
+}
+
+.component-orbit__diagram {
+    min-width: 0;
+    padding: 54px 0;
+}
+
+.component-orbit__stage {
+    position: relative;
+    width: calc(100% - 156px);
+    max-width: 440px;
+    aspect-ratio: 1;
+    margin: 0 auto;
+    border: 1px solid #e3e5e8;
+    border-radius: 50%;
+}
+
+.component-orbit__inner-ring {
+    position: absolute;
+    inset: 22%;
+    border: 1px dashed #dadce0;
+    border-radius: 50%;
+}
+
+.component-orbit__core {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: flex;
+    width: 132px;
+    height: 132px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    transform: translate(-50%, -50%);
+    border: 1px solid #121317;
+    border-radius: 50%;
+    background: #121317;
+    color: #fff;
+    box-shadow: 0 0 0 10px rgb(26 115 232 / 6%), 0 0 0 22px rgb(124 92 242 / 4%), 0 24px 48px -12px rgb(18 19 23 / 35%);
+}
+
+.component-orbit__core svg {
+    width: 34px;
+    height: 34px;
+    margin-bottom: 4px;
+}
+
+.component-orbit__core strong {
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.5px;
+}
+
+.component-orbit__core > span {
+    margin-top: 2px;
+    color: rgb(255 255 255 / 55%);
+    font-size: 12px;
+}
+
+/* 正反向动画共享时长和相位，使节点环绕时文字始终朝上。 */
+.component-orbit__arm {
+    position: absolute;
+    inset: 0 50%;
+    pointer-events: none;
+    animation: component-orbit-turn 40s linear infinite;
+    animation-delay: var(--orbit-delay);
+}
+
+.component-orbit__position {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 138px;
+    height: 76px;
+    transform: translate(-50%, -50%);
+}
+
+.component-orbit__node {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    border: 1px solid #e3e5e8;
+    border-radius: 16px;
+    background: #fff;
+    color: #5f6368;
+    box-shadow: 0 8px 24px -12px rgb(18 19 23 / 18%);
+    font-family: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    pointer-events: auto;
+    animation: component-orbit-counterturn 40s linear infinite;
+    animation-delay: var(--orbit-delay);
+    transition: border-color 180ms ease, background 180ms ease, color 180ms ease;
+}
+
+.component-orbit__node svg {
+    width: 24px;
+    height: 24px;
+}
+
+.component-orbit__node.is-selected,
+.component-orbit__node:hover {
+    border-color: #121317;
+    background: #fff;
+    color: #121317;
+    box-shadow: 0 12px 30px -10px rgb(26 115 232 / 35%);
+}
+
+.component-orbit__node:focus-visible {
+    outline: 2px solid #1a73e8;
+    outline-offset: 4px;
+}
+
+.component-orbit__diagram:hover .component-orbit__arm,
+.component-orbit__diagram:hover .component-orbit__node,
+.component-orbit__diagram:focus-within .component-orbit__arm,
+.component-orbit__diagram:focus-within .component-orbit__node {
+    animation-play-state: paused;
+}
+
+.component-orbit__detail {
+    min-width: 0;
+    padding: 24px 0;
+}
+
+.component-orbit__detail-heading {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+}
+
+.component-orbit__detail-heading svg {
+    width: 25px;
+    height: 25px;
+    flex-shrink: 0;
+}
+
+.component-orbit__detail-heading h3 {
+    margin: 0;
+    font-size: clamp(21px, 2.5vw, 28px);
+    font-weight: 600;
+    letter-spacing: -0.6px;
+}
+
+.component-orbit__type {
+    margin-top: 12px;
+    color: #1a73e8;
+    font-family: var(--font-mono);
+    font-size: 13px;
+}
+
+.component-orbit__description {
+    margin: 14px 0 20px;
+    color: #5f6368;
+    font-size: 16px;
+    line-height: 1.8;
+}
+
+.component-orbit__dependency {
+    padding-top: 16px;
+    border-top: 1px solid #eceef1;
+}
+
+.component-orbit__dependency > span {
+    color: #121317;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.component-orbit__dependency p {
+    margin: 8px 0 0;
+    color: #5f6368;
+    font-size: 13px;
+    line-height: 1.8;
+}
+
+@keyframes component-orbit-turn {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+@keyframes component-orbit-counterturn {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(-360deg); }
+}
+
+@media (max-width: 900px) {
+    .component-orbit {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+    }
+
+    .component-orbit__diagram {
+        width: 100%;
+        max-width: 596px;
+        margin: 0 auto;
+    }
+
+    .component-orbit__detail {
+        border-top: 1px solid #eceef1;
+    }
+}
+
+@media (max-width: 600px) {
+    .component-orbit__stage {
+        width: calc(100% - 120px);
+    }
+
+    .component-orbit__position {
+        width: 114px;
+        height: 66px;
+    }
+
+    .component-orbit__node {
+        gap: 7px;
+        font-size: 11px;
+    }
+
+    .component-orbit__node svg {
+        width: 21px;
+        height: 21px;
+    }
+
+    .component-orbit__core {
+        width: 104px;
+        height: 104px;
+    }
+
+    .component-orbit__core svg {
+        width: 26px;
+        height: 26px;
+    }
+
+    .component-orbit__core strong {
+        font-size: 18px;
+    }
+
+    .component-orbit__core > span {
+        font-size: 10px;
+    }
+}
+
+@media (max-width: 380px) {
+    .component-orbit__stage {
+        width: calc(100% - 102px);
+    }
+
+    .component-orbit__position {
+        width: 98px;
+        height: 58px;
+    }
+
+    .component-orbit__node {
+        font-size: 10px;
+    }
+
+    .component-orbit__core {
+        width: 76px;
+        height: 76px;
+    }
+
+    .component-orbit__core svg {
+        width: 21px;
+        height: 21px;
+    }
+
+    .component-orbit__core strong {
+        font-size: 15px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .component-orbit__arm,
+    .component-orbit__node {
+        animation: none;
+        transition: none;
+    }
+
+    .component-orbit__arm {
+        transform: rotate(var(--orbit-angle));
+    }
+
+    .component-orbit__node {
+        transform: rotate(calc(-1 * var(--orbit-angle)));
+    }
+}

@@ -1,0 +1,14 @@
+@import "tailwindcss";
+@import "./styles/base.css";
+@import "./styles/motion.css";
+
+/* 浅色主题：参考 Antigravity 官网的白底 + 墨黑文字 + 冷灰辅助色 */
+@theme {
+    --color-ink: #121317;
+    --color-muted: #5f6368;
+    --color-muted-strong: #3c4043;
+    --color-panel: #f1f3f6;
+    --color-panel-soft: #f8f9fa;
+    --font-sans: "Google Sans Flex", "Google Sans", "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "Google Sans Mono", "JetBrains Mono", "Cascadia Code", Consolas, "SFMono-Regular", Menlo, monospace;
+}

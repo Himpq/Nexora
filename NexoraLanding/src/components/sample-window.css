@@ -1,0 +1,17 @@
+.sample-window {
+    position: relative;
+    width: 100%;
+    min-width: 0;
+    margin-inline: auto;
+}
+
+.sample-window-canvas {
+    position: absolute;
+    inset: 0 auto auto 0;
+    transform-origin: top left;
+}
+
+/* 只统一示例窗口外框，保留应用内部的按钮与头像样式。 */
+.sample-window .sample-window-canvas > * {
+    border-radius: 0;
+}

@@ -1,0 +1,75 @@
+/* ============ 首屏容器 ============ */
+.product-hero {
+    position: relative;
+    overflow: hidden;
+    background:
+        radial-gradient(60% 50% at 50% 0%, rgba(99, 102, 241, 0.07) 0%, rgba(59, 130, 246, 0.03) 45%, transparent 75%),
+        #fff;
+}
+
+/* 粒子只铺满文字区域，展示台下方不再绘制 */
+.product-hero > .particle-field {
+    height: 760px;
+}
+
+/* ============ 标题区 ============ */
+.product-hero__intro {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    max-width: 980px;
+    flex-direction: column;
+    align-items: center;
+    margin-inline: auto;
+    padding: 100px 20px 64px;
+    text-align: center;
+    pointer-events: none;
+}
+
+.product-hero__intro a,
+.product-hero__intro button {
+    pointer-events: auto;
+}
+
+.product-hero__title {
+    color: #0f172a;
+    font-size: clamp(46px, 8.4vw, 106px);
+    font-weight: 700;
+    line-height: 1.04;
+    letter-spacing: -0.04em;
+}
+
+.product-hero__desc {
+    max-width: 620px;
+    margin-top: 24px;
+    color: #475569;
+    font-size: clamp(16px, 1.6vw, 19px);
+    line-height: 1.75;
+}
+
+.product-hero__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 14px;
+    margin-top: 36px;
+}
+
+/* ============ 主视觉 ============ */
+.product-hero__visual {
+    position: relative;
+    z-index: 1;
+    max-width: 1240px;
+    margin-inline: auto;
+    padding: 0 20px 112px;
+}
+
+@media (min-width: 768px) {
+    .product-hero__intro {
+        padding-top: 132px;
+    }
+
+    .product-hero__visual {
+        padding-inline: 40px;
+    }
+}

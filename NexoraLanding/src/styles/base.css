@@ -1,0 +1,36 @@
+/* ============ 全局基础样式 ============ */
+* {
+    letter-spacing: 0;
+}
+
+html {
+    scroll-behavior: smooth;
+    background: #fff;
+}
+
+body {
+    margin: 0;
+    min-width: 320px;
+    color: var(--color-ink);
+    background-color: #fff;
+    background-image: radial-gradient(rgb(15 23 42 / 4%) 1px, transparent 1px);
+    background-size: 32px 32px;
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+    color: #fff;
+    background: #2563eb;
+}
+
+/* 产品示例包含固定宽度子元素，网格项必须允许收缩到手机宽度。 */
+.grid > * {
+    min-width: 0;
+}
+
+.component-orbit,
+.editor-sample {
+    scroll-margin-top: 120px;
+}
