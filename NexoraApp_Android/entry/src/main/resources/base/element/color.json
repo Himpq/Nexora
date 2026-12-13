@@ -154,6 +154,10 @@
       "value": "#E5484D"
     },
     {
+      "name": "bg_danger_soft",
+      "value": "#FDECEC"
+    },
+    {
       "name": "mask",
       "value": "#99000000"
     }

@@ -38,6 +38,7 @@ export struct SidebarPanel {
     // 打开 Learning 工作区：由宿主关闭抽屉后全屏挂载（ArkWeb 薄挂载）
     onOpenLearning: () => void = () => {};
     onOpenAgent: () => void = () => {};
+    onOpenBot: () => void = () => {};
     onOpenConversation: (conversationId: string, title: string) => void = () => {};
     onTogglePin: (item: ConversationItem) => void = () => {};
     onDeleteRequest: (item: ConversationItem) => void = () => {};
@@ -193,6 +194,10 @@ export struct SidebarPanel {
 
             this.ActionRow('learning_agent', $r('app.media.ic_spark'), 'Agent', (): void => {
                 this.onOpenAgent();
+            });
+
+            this.ActionRow('bot', $r('app.media.ic_chat'), 'Bot', (): void => {
+                this.onOpenBot();
             });
         }
         .width('100%')

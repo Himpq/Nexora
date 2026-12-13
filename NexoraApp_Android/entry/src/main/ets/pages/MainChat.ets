@@ -43,6 +43,7 @@ import { NotesEntryCard } from '../components/notes/NotesEntryCard';
 import { NotesPage } from '../components/notes/NotesPage';
 import { LearningPage } from '../components/learning/LearningPage';
 import { LearningAgent } from '../components/agent/LearningAgent';
+import { BotPage } from '../components/bot/BotPage';
 
 const DOMAIN: number = 0x0001;
 const TAG: string = 'NexoraMain';
@@ -206,6 +207,9 @@ export struct MainChat {
     @State private agentNavDepth: number = 0;
     @State private agentInsightsToken: number = 0;
 
+    // Bot 聊天页（全屏覆盖层）：与邮件/随笔/学习同级的独立 Bot 对话入口
+    @State private botOpen: boolean = false;
+
     // 回到底部按钮：滚动离开底部时显示，点击平滑回到底部
     @State private scrollOverlayState: ChatScrollOverlayState = new ChatScrollOverlayState();
 
@@ -366,6 +370,11 @@ export struct MainChat {
             return false;
         }
 
+        if (this.botOpen) {
+            this.closeBot();
+            return true;
+        }
+
         if (this.conversationId.length > 0) {
             this.startNewRound();
             return true;
@@ -483,6 +492,20 @@ export struct MainChat {
                     },
                     onStartProfileInterview: () => {
                         this.startProfileInterview();
+                    }
+                })
+                    .width('100%')
+                    .height('100%')
+                    .transition(TransitionEffect.translate({ x: '100%' }).combine(TransitionEffect.OPACITY)
+                        .animation({ duration: Motion.durationBase, curve: Motion.easeInOut }));
+            }
+
+            // Bot 聊天页层：与邮件/随笔/学习同级的全屏覆盖层
+            if (this.botOpen) {
+                BotPage({
+                    app: this.app,
+                    onBack: () => {
+                        this.closeBot();
                     }
                 })
                     .width('100%')
@@ -928,6 +951,10 @@ export struct MainChat {
                     onOpenAgent: () => {
                         void this.toggleAgentMode();
                     },
+                    onOpenBot: () => {
+                        this.closeSidebar();
+                        this.openBot();
+                    },
                     onOpenConversation: (conversationId: string, convTitle: string) => {
                         this.openConversation(conversationId, convTitle);
                     },
@@ -1106,6 +1133,15 @@ export struct MainChat {
         this.noteEditorOpen = false;
         this.noteLaunchEditor = false;
         this.notesOpen = false;
+    }
+
+    // ---------- Bot 聊天页 ----------
+    private openBot(): void {
+        this.botOpen = true;
+    }
+
+    private closeBot(): void {
+        this.botOpen = false;
     }
 
     // ---------- Learning 工作区 ----------
