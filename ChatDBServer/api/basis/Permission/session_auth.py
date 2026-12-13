@@ -10,7 +10,12 @@ from functools import wraps
 
 from flask import g, jsonify, session
 
-from basis.User import load_users
+
+def load_users():
+    """Load accounts after the session decorators have been initialized."""
+    from basis.User import load_users as load_user_accounts
+
+    return load_user_accounts()
 
 
 def get_request_users_meta():
