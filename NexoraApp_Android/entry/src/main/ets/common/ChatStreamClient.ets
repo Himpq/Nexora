@@ -1,4 +1,4 @@
-﻿// ChatStreamClient.ets - 对话流式传输客户端
+// ChatStreamClient.ets - 对话流式传输客户端
 // 协议：POST /api/chat/stream，SSE 增量推送 data: {type, delta, ...}，结束为 data: [DONE]
 // 本类只做「字节流 -> 事件」，事件如何落到消息模型由调用方决定
 //
@@ -25,6 +25,8 @@ const STREAM_READ_TIMEOUT: number = 120000;
 // 与服务端生成速率(~30-60 token/s)匹配，每批约 2-6 token，视觉接近逐字流式；
 // SSE 逐帧正常时首个周期内探测到帧即自动停表，零行为变化
 const POLL_INTERVAL_MS: number = 200;
+const POLL_TIMEOUT_MS: number = 300000;
+const POLL_MAX_FAILS: number = 30;
 
 // SSE 分片：字段可选是因为后端按 type 差异返回不同载荷
 export interface StreamChunk {
@@ -131,6 +133,11 @@ class ChatStreamSession {
         this.terminalCallback = callback;
     }
 
+    // 供 ChatStreamClient.start 的 catch 判断是否已通知过 UI，避免重复 onError
+    hasTerminated(): boolean {
+        return this.terminalNotified;
+    }
+
     // 逻辑流已经收到 done / abort 时立即释放客户端会话锁。
     // 传输层回调可能还要晚于 SSE 终止帧到达，不能把 UI 可重试时机绑定到传输层收尾。
     private notifyTerminal(): void {
@@ -169,6 +176,8 @@ class ChatStreamSession {
     // ---------- 轮询兜底状态（见类头注释） ----------
     private pollTimer: number = -1;
     private pollInFlight: boolean = false;
+    private pollStartedAt: number = 0;
+    private pollFailCount: number = 0;
     private pollContentLen: number = 0;
     private pollReasoningLen: number = 0;
     private pollDoneSeen: boolean = false;
@@ -379,8 +388,8 @@ class ChatStreamSession {
     // 保存 resolve，启动轮询，直到轮询拉到 status=done 再 resolve 结束本次流
     private handoverToPoller(resolve: () => void, listener: StreamListener, reason: string): void {
         if (this.conversationId.length === 0) {
-            // 无会话 id 无法轮询，直接结束
-            this.notifyComplete(listener, '');
+            // 无会话 id 无法轮询：必须走 onError 让上层知道是失败，不能当"空内容正常完成"
+            listener.onError(reason === 'transport-error' ? '连接失败，请检查网络后重试' : '回复提前结束，请重试');
             this.finished = true;
             this.logRecvSummary(reason);
             resolve();
@@ -471,6 +480,9 @@ class ChatStreamSession {
             return;
         }
 
+        this.pollStartedAt = Date.now();
+        this.pollFailCount = 0;
+
         hilog.info(DOMAIN, TAG, '[poll] armed conv=%{public}s interval=%{public}dms',
             this.conversationId, POLL_INTERVAL_MS);
         this.pollTimer = setInterval(() => {
@@ -486,6 +498,18 @@ class ChatStreamSession {
         }
     }
 
+    // 轮询超时或连续失败时统一收尾：通知 UI 错误、释放 pendingResolve
+    private notifyPollerError(listener: StreamListener, message: string): void {
+        listener.onError(message);
+        this.finished = true;
+
+        if (this.pendingResolve !== null) {
+            const resolve = this.pendingResolve;
+            this.pendingResolve = null;
+            resolve();
+        }
+    }
+
     private async pollTick(listener: StreamListener): Promise<void> {
         if (this.pollInFlight) {
             return;
@@ -493,6 +517,24 @@ class ChatStreamSession {
 
         if (this.finished) {
             this.stopPoller('stream-end');
+            return;
+        }
+
+        // 总超时保护：轮询超过 5 分钟仍未拿到 done，强制报错终止
+        if (Date.now() - this.pollStartedAt > POLL_TIMEOUT_MS) {
+            hilog.error(DOMAIN, TAG, '[poll] timeout conv=%{public}s elapsed=%{public}dms',
+                this.conversationId, Date.now() - this.pollStartedAt);
+            this.stopPoller('timeout');
+            this.notifyPollerError(listener, '回复超时，请检查网络后重试');
+            return;
+        }
+
+        // 连续失败保护：连续 30 次（约 6 秒）请求都失败，强制终止
+        if (this.pollFailCount >= POLL_MAX_FAILS) {
+            hilog.error(DOMAIN, TAG, '[poll] max fails conv=%{public}s fails=%{public}d',
+                this.conversationId, this.pollFailCount);
+            this.stopPoller('max-fails');
+            this.notifyPollerError(listener, '连接持续失败，请检查网络后重试');
             return;
         }
 
@@ -510,6 +552,8 @@ class ChatStreamSession {
                 this.streamId, this.pollContentLen, this.pollReasoningLen);
 
             if (sseAlive) {
+                // SSE 传输正常：轮询只是探测哨兵，首个周期即退出，不再每 200ms 空调度
+                this.stopPoller('sse-alive');
                 return;
             }
 
@@ -537,12 +581,14 @@ class ChatStreamSession {
 
         if (!result.ok) {
             hilog.warn(DOMAIN, TAG, '[poll] status failed code=%{public}d', result.code);
+            this.pollFailCount += 1;
             return;
         }
 
         const payload: Record<string, Object> | null = Json.parseObject(result.body);
 
         if (payload === null) {
+            this.pollFailCount += 1;
             return;
         }
 
@@ -561,6 +607,7 @@ class ChatStreamSession {
         }
 
         if (runningRow === null) {
+            this.pollFailCount += 1;
             return;
         }
 
@@ -568,6 +615,7 @@ class ChatStreamSession {
 
         if (sid.length > 0) {
             this.streamId = sid;
+            this.pollFailCount = 0;
             hilog.info(DOMAIN, TAG, '[poll] stream resolved sid=%{public}s status=running', sid);
         }
     }
@@ -581,14 +629,18 @@ class ChatStreamSession {
 
         if (!result.ok) {
             hilog.warn(DOMAIN, TAG, '[poll] content failed code=%{public}d', result.code);
+            this.pollFailCount += 1;
             return;
         }
 
         const payload: Record<string, Object> | null = Json.parseObject(result.body);
 
         if (payload === null) {
+            this.pollFailCount += 1;
             return;
         }
+
+        this.pollFailCount = 0;
 
         const content: string = Json.string(payload, 'content');
         const reasoning: string = Json.string(payload, 'reasoning_content');
@@ -1037,7 +1089,15 @@ export class ChatStreamClient {
             hilog.info(DOMAIN, TAG, '[start] released terminal session key=%{public}s', session.sessionKey);
         });
 
-        session.run(options, listener).finally(() => {
+        session.run(options, listener).catch((error: Error) => {
+            // run() 内的非预期 reject 必须让上层清理 streamingKeys，否则输入栏永久"生成中"
+            hilog.error(DOMAIN, TAG, '[start] session run rejected key=%{public}s err=%{public}s',
+                session.sessionKey, error.message);
+
+            if (!session.hasTerminated()) {
+                listener.onError(error.message);
+            }
+        }).finally(() => {
             if (this.sessions.get(session.sessionKey) === session) {
                 this.sessions.delete(session.sessionKey);
             }

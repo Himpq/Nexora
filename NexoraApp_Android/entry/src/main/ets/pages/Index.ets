@@ -31,15 +31,21 @@ struct Index {
     }
 
     // 启动链路：恢复本地状态 → 校验会话有效性 → 决定进入登录还是主界面
+    // 任何一步异常都必须放行到登录页，否则 Preferences 拒绝时用户会被永久卡在 Splash
     private async bootstrap(): Promise<void> {
-        const host = this.getUIContext().getHostContext();
+        try {
+            const host = this.getUIContext().getHostContext();
 
-        if (host !== undefined) {
-            await this.app.restore(host as common.UIAbilityContext);
+            if (host !== undefined) {
+                await this.app.restore(host as common.UIAbilityContext);
+            }
+
+            this.loggedIn = await this.app.validateSession();
+        } catch (error) {
+            this.loggedIn = false;
+        } finally {
+            this.ready = true;
         }
-
-        this.loggedIn = await this.app.validateSession();
-        this.ready = true;
     }
 
     build() {

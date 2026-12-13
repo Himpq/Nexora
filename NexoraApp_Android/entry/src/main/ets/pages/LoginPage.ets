@@ -271,6 +271,11 @@ export struct LoginPage {
             }
 
             this.onLoggedIn();
+        }).catch((error: Error) => {
+            // signIn 内部的 persistSession/loadNotes/refreshModels 任意一步 reject 都必须复位 submitting
+            // 否则按钮永久停在"登录中"，用户只能杀进程
+            this.submitting = false;
+            this.errorText = error.message;
         });
     }
 }
