@@ -1,0 +1,14 @@
+/.hvigor/
+/.idea/
+/.ohos_sdk/
+/build/
+/entry/build/
+/oh_modules/
+/local.properties
+/.arkui-x/android/.gradle/
+/.arkui-x/android/build/
+/.arkui-x/android/app/build/
+/.arkui-x/android/app/libs/
+/.arkui-x/android/app/src/main/assets/arkui-x/
+/.arkui-x/android/app/src/main/jniLibs/
+/.arkui-x/android/local.properties

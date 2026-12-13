@@ -1,0 +1,10 @@
+{
+  "modelVersion": "26.0.0",
+  "dependencies": {
+    "@ohos/hvigor-ohos-plugin": "6.26.4",
+    "@ohos/hvigor-ohos-arkui-x-plugin": "4.26.4"
+  },
+  "execution": {},
+  "logging": {},
+  "debugging": {}
+}
