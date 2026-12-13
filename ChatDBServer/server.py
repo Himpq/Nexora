@@ -44,6 +44,7 @@ from longterm.longterm_api import normalize_longterm_request
 from App.Storage import ChromaStore
 from App.Storage import UserFileSandbox
 from basis.Model.Provider import create_provider_adapter
+from basis.Model.status import _is_model_disabled_entry, _is_model_disabled_status, _normalize_model_status_text
 from App.Utils import add_request_listener, pull_pending_request, submit_request_result
 from App.Agent import add_agent_status_listener, register_agent, unregister_agent, update_agent_tools, update_agent_prompt, update_ping, is_agent_online, handle_agent_result
 from App.Core.context_window import configure_context_window_fetchers
@@ -338,16 +339,6 @@ DEFAULT_MODEL_ADAPTER_CONFIG = {
     "providers": {},
     "relay_order": []
 }
-
-DISABLED_MODEL_STATUSES = {
-    'disabled',
-    'off',
-    'stopped',
-    'quota_disabled',
-    'quota_exhausted',
-    'archived',
-}
-
 
 def _parse_ip_literal(value: Any) -> str:
     text = str(value or '').strip()
@@ -2784,51 +2775,6 @@ def build_models_config_sync_state(models_cfg: Optional[Dict[str, Any]] = None) 
         'provider_count': len(providers),
         'ollama_providers': _extract_ollama_provider_names(cfg),
     }
-
-
-def _normalize_model_status_text(raw_status: Any) -> str:
-    status = str(raw_status or 'normal').strip().lower()
-    if not status:
-        return 'normal'
-
-    alias = {
-        'enable': 'normal',
-        'enabled': 'normal',
-        'normal': 'normal',
-        'active': 'normal',
-        'ok': 'normal',
-        'on': 'normal',
-        'disable': 'disabled',
-        'disabled': 'disabled',
-        'off': 'off',
-        'stopped': 'stopped',
-        'stop': 'stopped',
-        'quota-disabled': 'quota_disabled',
-        'quota disabled': 'quota_disabled',
-        'quota_exhausted': 'quota_exhausted',
-        'quota exhausted': 'quota_exhausted',
-        'ban': 'disabled',
-        'banned': 'disabled',
-        'forbidden': 'disabled',
-        'inactive': 'disabled',
-        '禁用': 'disabled',
-        '停用': 'disabled',
-        '关闭': 'off',
-        '已关闭': 'off',
-        '停止': 'stopped',
-        '已停用': 'disabled',
-        '已禁用': 'disabled',
-    }
-    return alias.get(status, status)
-
-
-def _is_model_disabled_status(raw_status: Any) -> bool:
-    return _normalize_model_status_text(raw_status) in DISABLED_MODEL_STATUSES
-
-
-def _is_model_disabled_entry(model_info: Any) -> bool:
-    info = model_info if isinstance(model_info, dict) else {}
-    return _is_model_disabled_status(info.get('status', 'normal'))
 
 
 def _disable_model_by_quota(model_id: Any, provider_name: Any = None, reason: str = 'quota_exhausted') -> Dict[str, Any]:
@@ -11647,12 +11593,12 @@ from App.Agent.remote_gateway import configure_task_lifecycle_publisher
 configure_task_lifecycle_publisher(_send_browser_event_to_user)
 from App.Components.learning_agent_routes import learning_agent_bp
 app.register_blueprint(learning_agent_bp)
+from App.Bot.routes import bot_bp
+app.register_blueprint(bot_bp)
 from App.Collaboration import global_search_bp
 app.register_blueprint(global_search_bp)
 from App.Observability import create_testapi_blueprint
 app.register_blueprint(create_testapi_blueprint(require_admin))
-
-
 @app.route('/new')
 def new_frontend_page():
     """新前端(第 0 期骨架)入口页

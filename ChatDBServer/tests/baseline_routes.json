@@ -483,6 +483,36 @@
       ]
     ],
     [
+      "/api/bot/chat",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/api/bot/memories",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/api/bot/memories/<memory_id>",
+      [
+        "DELETE"
+      ]
+    ],
+    [
+      "/api/bot/threads",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/api/bot/threads/<thread_id>/turns",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/api/chat/stream",
       [
         "POST"
