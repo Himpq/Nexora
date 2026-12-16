@@ -22,7 +22,20 @@ interface RenameRequest {
     title: string;
 }
 
+interface CheckInRegistration {
+    enabled: boolean;
+}
+
 export class BotApi {
+    static async registerCheckIns(): Promise<void> {
+        const body: CheckInRegistration = { enabled: true };
+        const result: HttpResult = await HttpUtil.post('/api/bot/proactive', body);
+
+        if (!result.ok) {
+            throw new Error('主动消息注册失败');
+        }
+    }
+
     // 获取全部对话线程
     static async threads(): Promise<BotThread[]> {
         const result: HttpResult = await HttpUtil.get('/api/bot/threads');

@@ -39,13 +39,13 @@ export default class EntryAbility extends UIAbility {
     }
 
     // 键盘与系统栏统一配置：
-    // 1. 键盘避让由 Android 层 MainActivity 通过 WindowInsets padding 处理（ArkUI 引擎设为 NONE）
+    // 1. 键盘避让由 Android 层 MainActivity 通过 逐帧传递键盘高度给 Index（ArkUI 引擎设为 NONE）
     // 2. 状态栏/导航栏（手势条）颜色对齐页面底色，消除底部白边；深浅两套色值取自 color.json
     private applyWindowChrome(windowStage: window.WindowStage): void {
         try {
             const win: window.Window = windowStage.getMainWindowSync();
 
-            // NONE 模式：ArkUI 引擎不处理键盘避让，由 Android 层 WindowInsets padding 实现
+            // NONE 模式：ArkUI 引擎不处理键盘避让，由 Android 层 逐帧传递键盘高度给 Index 实现
             // OFFSET/RESIZE 在 ArkUI-X Android 上行为异常（中间留黑屏），故不用
             win.getUIContext().setKeyboardAvoidMode(KeyboardAvoid.NONE);
 
@@ -70,6 +70,7 @@ export default class EntryAbility extends UIAbility {
     }
 
     onForeground(): void {
+        AppStorage.setOrCreate<number>('botForegroundAt', Date.now());
         hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
 
         if (!chatStream.isStreaming) {

@@ -8,7 +8,6 @@ import { AppState } from '../../common/AppState';
 import { FontSize, LineHeight, Motion, Radius, Size, Space } from '../../common/DesignToken';
 import { UserAvatar } from '../common/UserAvatar';
 import { IconButton } from '../common/IconButton';
-import { RemoteSidebarSection } from '../nexoracode/RemoteSidebarSection';
 
 // 版本号显示在侧栏底部，部署地址只在设置内展示。
 const APP_VERSION_LABEL: string = 'v1.0.2';
@@ -32,13 +31,9 @@ export struct SidebarPanel {
     onOpenMail: () => void = () => {};
     // 打开轻量随笔页：由宿主关闭抽屉后全屏挂载
     onOpenNotes: () => void = () => {};
-    onOpenProjects: () => void = () => {};
-    onOpenRemoteChat: (deviceId: string, conversationId: string, title: string, project: Object | null) => void =
-        (_deviceId: string, _conversationId: string, _title: string, _project: Object | null): void => {};
     // 打开 Learning 工作区：由宿主关闭抽屉后全屏挂载（ArkWeb 薄挂载）
     onOpenLearning: () => void = () => {};
     onOpenAgent: () => void = () => {};
-    onOpenBot: () => void = () => {};
     onOpenConversation: (conversationId: string, title: string) => void = () => {};
     onTogglePin: (item: ConversationItem) => void = () => {};
     onDeleteRequest: (item: ConversationItem) => void = () => {};
@@ -72,11 +67,7 @@ export struct SidebarPanel {
                 .color($r('app.color.divider'))
                 .margin({ left: Space.lg, right: Space.lg });
 
-            if (this.app.sidebarView === 'remote') {
-                Blank().height(32);
-            } else {
-                this.SectionHeader();
-            }
+            this.SectionHeader();
 
             // 列表区：根据侧栏视图切换，淡入淡出过渡
             if (this.app.sidebarView === 'chat') {
@@ -131,14 +122,6 @@ export struct SidebarPanel {
                 .layoutWeight(1)
                 .width('100%')
                 .transition(TransitionEffect.OPACITY.animation({ duration: Motion.durationBase, curve: Motion.easeOut }));
-            } else {
-                RemoteSidebarSection({
-                    activeConversationId: this.activeConversationId,
-                    refreshSeq: this.app.remoteRefreshSeq,
-                    onOpenChat: (deviceId: string, conversationId: string, title: string, project: Object | null): void => {
-                        this.onOpenRemoteChat(deviceId, conversationId, title, project);
-                    }
-                });
             }
 
             Blank();
@@ -165,23 +148,17 @@ export struct SidebarPanel {
     @Builder
     ActionEntries() {
         Column({ space: Space.xs }) {
-            if (this.app.sidebarView !== 'remote') {
-                this.ActionRow('primary', $r('app.media.ic_plus'), this.app.sidebarView === 'chat'
-                    ? '新对话' : '新建知识库', (): void => {
-                    if (this.app.sidebarView === 'chat') {
-                        this.onNewChat();
-                    } else {
-                        this.onCreateKnowledge();
-                    }
-                });
-            }
+            this.ActionRow('primary', $r('app.media.ic_plus'), this.app.sidebarView === 'chat'
+                ? '新对话' : '新建知识库', (): void => {
+                if (this.app.sidebarView === 'chat') {
+                    this.onNewChat();
+                } else {
+                    this.onCreateKnowledge();
+                }
+            });
 
             this.ActionRow('mail', $r('app.media.ic_mail'), '邮件', (): void => {
                 this.onOpenMail();
-            });
-
-            this.ActionRow('projects', $r('app.media.ic_computer'), '电脑项目', (): void => {
-                this.onOpenProjects();
             });
 
             this.ActionRow('notes', $r('app.media.ic_edit'), '随笔', (): void => {
@@ -196,9 +173,6 @@ export struct SidebarPanel {
                 this.onOpenAgent();
             });
 
-            this.ActionRow('bot', $r('app.media.ic_chat'), 'Bot', (): void => {
-                this.onOpenBot();
-            });
         }
         .width('100%')
         .padding({ left: Space.md, right: Space.md, top: Space.xl, bottom: Space.md });
@@ -540,11 +514,11 @@ export struct SidebarPanel {
     ViewSwitcher() {
         Stack({ alignContent: Alignment.TopStart }) {
             Column()
-                .width('33.33%')
+                .width('50%')
                 .height(36)
                 .borderRadius(Radius.md)
                 .backgroundColor($r('app.color.brand_soft'))
-                .translate({ x: this.app.sidebarView === 'chat' ? '0%' : (this.app.sidebarView === 'knowledge' ? '100%' : '200%') })
+                .translate({ x: this.app.sidebarView === 'chat' ? '0%' : '100%' })
                 .animation({ duration: Motion.durationBase, curve: Motion.easeOut });
 
             Row() {
@@ -572,17 +546,6 @@ export struct SidebarPanel {
                         });
                     });
 
-                Text('电脑')
-                    .fontSize(FontSize.body)
-                    .fontWeight(this.app.sidebarView === 'remote' ? FontWeight.Medium : FontWeight.Regular)
-                    .fontColor(this.app.sidebarView === 'remote' ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
-                    .layoutWeight(1)
-                    .textAlign(TextAlign.Center)
-                    .onClick(() => {
-                        animateTo({ duration: Motion.durationBase, curve: Motion.easeOut }, () => {
-                            this.app.setSidebarView('remote');
-                        });
-                    });
             }
             .width('100%')
             .height(36);

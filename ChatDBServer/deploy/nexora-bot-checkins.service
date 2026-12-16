@@ -1,0 +1,15 @@
+[Unit]
+Description=Nexora Android Bot proactive messages
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=www
+Group=www
+WorkingDirectory=/www/wwwroot/KnowledgeDB
+Environment=PYTHONPATH=api
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/www/server/pyporject_evn/KnowledgeDB_venv/bin/python -m App.Bot.proactive
+NoNewPrivileges=true
+PrivateTmp=true
+TimeoutStartSec=10min

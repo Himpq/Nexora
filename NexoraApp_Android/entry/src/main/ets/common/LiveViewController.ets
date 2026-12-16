@@ -8,6 +8,16 @@ const PROGRESS_UPDATE_INTERVAL_MS = 1000;
 const ROLLING_WINDOW_CHARS = 5;
 
 export class LiveViewController {
+    private botVisible: boolean = false;
+    private pixels: number = 0;
+
+    // Bot 覆盖主聊天时，键盘帧仅送往当前页面。
+    setBotVisible(visible: boolean): void {
+        this.botVisible = visible;
+        AppStorage.setOrCreate<number>('imePixels', visible ? 0 : this.pixels);
+        AppStorage.setOrCreate<number>('botImePixels', visible ? this.pixels : 0);
+    }
+
     private active: boolean = false;
     private nativeBridge: bridge.BridgeObject | null = null;
     private lastProgressText: string = '';
@@ -22,6 +32,16 @@ export class LiveViewController {
 
         try {
             this.nativeBridge = bridge.createBridge(NATIVE_BRIDGE_NAME);
+            this.nativeBridge.setMessageListener((height: bridge.Message): bridge.Response => {
+
+                if (typeof height === 'number') {
+                    this.pixels = height;
+                    AppStorage.setOrCreate<number>(this.botVisible ? 'botImePixels' : 'imePixels', height);
+                    AppStorage.setOrCreate<number>('navInset', Math.min(56, px2vp(height)));
+                }
+
+                return true;
+            });
             hilog.info(DOMAIN, TAG, 'Android live update bridge initialized');
         } catch (error) {
             hilog.error(DOMAIN, TAG, 'Android live update bridge init failed: %{public}s',

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for due Nexora Android Bot conversations
+
+[Timer]
+OnActiveSec=10s
+OnUnitInactiveSec=60s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

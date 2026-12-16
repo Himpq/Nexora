@@ -43,6 +43,8 @@ import { NotesEntryCard } from '../components/notes/NotesEntryCard';
 import { NotesPage } from '../components/notes/NotesPage';
 import { LearningPage } from '../components/learning/LearningPage';
 import { LearningAgent } from '../components/agent/LearningAgent';
+import { HomeTab, HomeTabs } from '../components/common/HomeTabs';
+import { RemoteSidebarSection } from '../components/nexoracode/RemoteSidebarSection';
 import { BotPage } from '../components/bot/BotPage';
 
 const DOMAIN: number = 0x0001;
@@ -180,6 +182,8 @@ export struct MainChat {
     // ---------- 侧栏抽屉 ----------
     // 始终挂载，用 translate+opacity 控制显隐：避免 if 卸载时退场动画失效（关闭动画直接偏移）
     @State private sidebarOpen: boolean = false;
+    @State private drawerVisible: boolean = false;
+    @State private tabOffset: number = 0;
     @State private sidebarTranslate: number = -DRAWER_WIDTH;
     @State private sidebarOverlayOpacity: number = 0;
     @State private avatarPressed: boolean = false;
@@ -207,8 +211,11 @@ export struct MainChat {
     @State private agentNavDepth: number = 0;
     @State private agentInsightsToken: number = 0;
 
-    // Bot 聊天页（全屏覆盖层）：与邮件/随笔/学习同级的独立 Bot 对话入口
-    @State private botOpen: boolean = false;
+    // 首次访问才挂载，切页保留草稿、滚动位置和进行中的回复。
+    @State private tab: HomeTab = HomeTab.Chat;
+    @State private botMounted: boolean = false;
+    @State private memoryOpen: boolean = false;
+    @State private computerVisits: number = 0;
 
     // 回到底部按钮：滚动离开底部时显示，点击平滑回到底部
     @State private scrollOverlayState: ChatScrollOverlayState = new ChatScrollOverlayState();
@@ -310,6 +317,7 @@ export struct MainChat {
     }
 
     aboutToDisappear(): void {
+        LiveViewController.shared.setBotVisible(false);
         this.remoteSessionEpoch++;
         this.stopRemotePolling();
     }
@@ -361,6 +369,16 @@ export struct MainChat {
             return true;
         }
 
+        if (this.memoryOpen) {
+            this.memoryOpen = false;
+            return true;
+        }
+
+        if (this.tab !== HomeTab.Chat) {
+            this.selectTab(HomeTab.Chat);
+            return true;
+        }
+
         if (this.agentOpen) {
             if (this.agentNavDepth > 0) {
                 this.agentNavDepth -= 1;
@@ -368,11 +386,6 @@ export struct MainChat {
             }
 
             return false;
-        }
-
-        if (this.botOpen) {
-            this.closeBot();
-            return true;
         }
 
         if (this.conversationId.length > 0) {
@@ -383,66 +396,124 @@ export struct MainChat {
         return false;
     }
 
-    build() {
-        Stack() {
-            // 普通聊天保持挂载，切回时保留草稿、消息和滚动现场。
-            Column() {
-                if (!this.agentOpen || this.agentNavDepth === 0) {
-                    this.TopBar();
-                }
+    @Builder
+    private chatHome() {
+        // 普通聊天保持挂载，切回时保留草稿、消息和滚动现场。
+        Column() {
+            if (!this.agentOpen || this.agentNavDepth === 0) {
+                this.TopBar();
+            }
 
-                Stack() {
-                    Column() {
-                        this.ContentArea();
+            Stack() {
+                Column() {
+                    this.ContentArea();
 
-                        if (this.loadError.length > 0) {
-                            this.ErrorBar();
+                    if (this.loadError.length > 0) {
+                        this.ErrorBar();
+                    }
+
+                    ChatInputBar({
+                        draft: $draft,
+                        streaming: this.streaming,
+                        placeholder: this.inputPlaceholder(),
+                        onSend: () => {
+                            this.sendDraft();
+                        },
+                        onStop: () => {
+                            this.stopStreaming();
                         }
-
-                        ChatInputBar({
-                            draft: $draft,
-                            streaming: this.streaming,
-                            placeholder: this.inputPlaceholder(),
-                            onSend: () => {
-                                this.sendDraft();
-                            },
-                            onStop: () => {
-                                this.stopStreaming();
-                            }
-                        });
-                    }
-                    .width('100%')
-                    .height('100%')
-                    .visibility(this.agentOpen ? Visibility.Hidden : Visibility.Visible)
-                    .hitTestBehavior(this.agentOpen ? HitTestMode.None : HitTestMode.Default);
-
-                    if (this.agentOpen) {
-                        LearningAgent({
-                            app: this.app,
-                            navDepth: $agentNavDepth,
-                            insightsToken: this.agentInsightsToken,
-                            visible: !this.mailOpen && !this.notesOpen && !this.learningOpen &&
-                                !this.sidebarOpen && !this.showSheet && this.viewerUrl.length === 0,
-                            onBack: () => {
-                                this.exitAgentMode();
-                            },
-                            onOpenLearning: () => {
-                                void this.openLearning();
-                            },
-                            onOpenImage: (url: string) => {
-                                this.viewerUrl = url;
-                            }
-                        })
-                            .width('100%')
-                            .height('100%');
-                    }
+                    });
                 }
                 .width('100%')
-                .layoutWeight(1);
+                .height('100%')
+                .visibility(this.agentOpen ? Visibility.Hidden : Visibility.Visible)
+                .hitTestBehavior(this.agentOpen ? HitTestMode.None : HitTestMode.Default);
+
+                if (this.agentOpen) {
+                    LearningAgent({
+                        app: this.app,
+                        navDepth: $agentNavDepth,
+                        insightsToken: this.agentInsightsToken,
+                        visible: !this.mailOpen && !this.notesOpen && !this.learningOpen &&
+                            !this.sidebarOpen && !this.showSheet && this.viewerUrl.length === 0,
+                        onBack: () => {
+                            this.exitAgentMode();
+                        },
+                        onOpenLearning: () => {
+                            void this.openLearning();
+                        },
+                        onOpenImage: (url: string) => {
+                            this.viewerUrl = url;
+                        }
+                    })
+                        .width('100%')
+                        .height('100%');
+                }
             }
             .width('100%')
-            .height('100%')
-            .backgroundColor($r('app.color.bg_page'));
+            .layoutWeight(1);
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.bg_page'))
+        .visibility(this.tab === HomeTab.Chat ? Visibility.Visible : Visibility.None);
+    }
+
+    build() {
+        Stack() {
+            Column() {
+                // 只让当前页参与布局和触摸分发。底栏与内容区是独立的兄弟节点。
+                Column() {
+                    this.chatHome();
+
+                    if (this.botMounted) {
+                        BotPage({
+                            app: this.app,
+                            visible: this.tab === HomeTab.Bot,
+                            showMemorySheet: $memoryOpen
+                        })
+                            .width('100%').height('100%')
+                            .visibility(this.tab === HomeTab.Bot ? Visibility.Visible : Visibility.None);
+                    }
+
+                    if (this.computerVisits > 0) {
+                        Column() {
+                            RemoteSidebarSection({
+                                activeConversationId: this.remoteDeviceId.length > 0 ? this.conversationId : '',
+                                refreshSeq: this.computerVisits,
+                                onOpenChat: (device: string, id: string, title: string, project: Object | null) => {
+
+                                    if (this.streaming) {
+                                        this.notify('请先等待当前回复完成', 1800);
+                                        return;
+                                    }
+
+                                    this.exitAgentMode();
+                                    this.selectTab(HomeTab.Chat);
+                                    void this.openRemoteChat(device, id, title, project);
+                                }
+                            });
+                        }
+                        .width('100%').height('100%').padding({ top: Space.lg })
+                        .backgroundColor($r('app.color.bg_page'))
+                        .visibility(this.tab === HomeTab.Computer ? Visibility.Visible : Visibility.None);
+                    }
+                }
+                .width('100%').layoutWeight(1)
+                .translate({ x: this.tabOffset })
+                .onTouch((event: TouchEvent) => {
+
+                    if (event.type === TouchType.Down) {
+                        hilog.info(DOMAIN, TAG, '[home] content down tab=%{public}d', this.tab);
+                    }
+                });
+
+                HomeTabs({
+                    selected: this.tab,
+                    onSelect: (tab: HomeTab) => this.selectTab(tab)
+                });
+            }
+            .width('100%').height('100%');
 
             // 侧栏抽屉层：始终挂载，用 translate/opacity 控制显隐（避免 if 卸载退场动画失效）
             this.SidebarLayer();
@@ -492,20 +563,6 @@ export struct MainChat {
                     },
                     onStartProfileInterview: () => {
                         this.startProfileInterview();
-                    }
-                })
-                    .width('100%')
-                    .height('100%')
-                    .transition(TransitionEffect.translate({ x: '100%' }).combine(TransitionEffect.OPACITY)
-                        .animation({ duration: Motion.durationBase, curve: Motion.easeInOut }));
-            }
-
-            // Bot 聊天页层：与邮件/随笔/学习同级的全屏覆盖层
-            if (this.botOpen) {
-                BotPage({
-                    app: this.app,
-                    onBack: () => {
-                        this.closeBot();
                     }
                 })
                     .width('100%')
@@ -939,21 +996,11 @@ export struct MainChat {
                         this.closeSidebar();
                         this.openNotes(false);
                     },
-                    onOpenProjects: () => {
-                        this.app.setSidebarView('remote');
-                    },
-                    onOpenRemoteChat: (deviceId: string, remoteId: string, remoteTitle: string, project: Object | null): void => {
-                        void this.openRemoteChat(deviceId, remoteId, remoteTitle, project);
-                    },
                     onOpenLearning: () => {
                         void this.openLearning();
                     },
                     onOpenAgent: () => {
                         void this.toggleAgentMode();
-                    },
-                    onOpenBot: () => {
-                        this.closeSidebar();
-                        this.openBot();
                     },
                     onOpenConversation: (conversationId: string, convTitle: string) => {
                         this.openConversation(conversationId, convTitle);
@@ -1014,7 +1061,8 @@ export struct MainChat {
         }
         .width('100%')
         .height('100%')
-        .hitTestBehavior(this.sidebarOpen ? HitTestMode.Default : HitTestMode.None);
+        .visibility(this.drawerVisible ? Visibility.Visible : Visibility.Hidden)
+        .enabled(this.sidebarOpen);
     }
 
     // ---------- 弹层 ----------
@@ -1135,17 +1183,34 @@ export struct MainChat {
         this.notesOpen = false;
     }
 
-    // ---------- Bot 聊天页 ----------
-    private openBot(): void {
-        this.botOpen = true;
+    // 电脑项目继续复用现有远程会话渲染与任务轮询。
+    private selectTab(next: HomeTab): void {
+
+        if (next === this.tab) {
+            return;
+        }
+
+        this.getUIContext().getFocusController().clearFocus();
+        LiveViewController.shared.setBotVisible(next === HomeTab.Bot);
+        this.memoryOpen = false;
+
+        if (next === HomeTab.Bot) {
+            this.botMounted = true;
+        }
+
+        if (next === HomeTab.Computer) {
+            this.computerVisits += 1;
+        }
+
+        // 切换后只移动当前页，不叠放多个全屏点击区域。
+        this.tabOffset = next > this.tab ? 10 : -10;
+        this.tab = next;
+        animateTo({ duration: Motion.durationFast, curve: Motion.easeOut }, () => {
+            this.tabOffset = 0;
+        });
+        hilog.info(DOMAIN, TAG, '[home] selected tab=%{public}d', next);
     }
 
-    private closeBot(): void {
-        this.botOpen = false;
-    }
-
-    // ---------- Learning 工作区 ----------
-    // Agent 入口复用 Learning 运行时；确认当前账号与请求前一致后才挂载工作区。
     private async toggleAgentMode(): Promise<void> {
         this.closeSidebar();
 
@@ -1258,6 +1323,8 @@ export struct MainChat {
         this.app.refreshConversations().then(() => {
             this.bumpList();
         });
+        hilog.info(DOMAIN, TAG, '[home] open drawer');
+        this.drawerVisible = true;
         this.sidebarOpen = true;
         animateTo({ duration: Motion.durationBase, curve: Motion.easeOut }, () => {
             this.sidebarTranslate = 0;
@@ -1272,7 +1339,16 @@ export struct MainChat {
     }
 
     private closeSidebar(): void {
-        animateTo({ duration: Motion.durationBase, curve: Motion.easeOut }, () => {
+        animateTo({
+            duration: Motion.durationBase,
+            curve: Motion.easeOut,
+            onFinish: () => {
+
+                if (!this.sidebarOpen) {
+                    this.drawerVisible = false;
+                }
+            }
+        }, () => {
             this.sidebarTranslate = -DRAWER_WIDTH;
             this.sidebarOverlayOpacity = 0;
         });

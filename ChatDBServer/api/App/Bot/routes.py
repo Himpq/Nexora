@@ -37,6 +37,20 @@ def authorize_bot_request():
     return require_login(lambda: None)()
 
 
+@bot_bp.post("/proactive")
+def proactive():
+    """Register Android visits. Older clients may still send their former toggle."""
+    from App.Bot.proactive import CheckIns
+
+    payload = request.get_json(silent=True)
+
+    if not isinstance(payload, dict) or ("enabled" in payload and type(payload["enabled"]) is not bool):
+        return error("主动消息设置无效", 400)
+
+    CheckIns(current_bot().store).register(session["username"])
+    return jsonify(enabled=True)
+
+
 @bot_bp.post("/chat")
 def chat():
     payload = request.get_json(silent=True)

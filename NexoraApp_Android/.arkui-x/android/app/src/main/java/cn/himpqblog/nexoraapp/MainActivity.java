@@ -15,8 +15,7 @@ import ohos.stage.ability.adapter.StageActivity;
 /**
  * ArkUI-X 跨平台 Activity。
  * 系统栏颜色由 EntryAbility.setWindowSystemBarProperties 配置，此处补充深色文字图标。
- * 键盘避让：SurfaceView 不响应 adjustResize，故手动监听 insets 设置 contentView padding。
- * decorView 背景设为页面底色，contentView 背景透明，padding 区域露出 decorView 底色而非白色。
+ * 系统栏由 Android 处理，键盘动画由 ArkUI 布局跟随。
  */
 public class MainActivity extends StageActivity {
     private static final String TAG = "NexoraLiveUpdate";
@@ -167,30 +166,17 @@ public class MainActivity extends StageActivity {
         decorView.setSystemUiVisibility(flags);
     }
 
-    /**
-     * 手动键盘 resize：监听 WindowInsets，将系统栏 + 键盘高度设为 contentView padding。
-     * SurfaceView 随 padding 缩小，内容区域等价 adjustResize。
-     * decorView 背景设为页面底色（#F4F5F9），contentView 背景透明，
-     * padding 区域露出 decorView 底色而非 contentView 的白色默认背景。
-     */
+    /** Keep the rendering surface stable throughout IME transitions. */
     private void setupKeyboardResize() {
         Window window = getWindow();
-        View decorView = window.getDecorView();
-        View content = findViewById(android.R.id.content);
+        window.getDecorView().setBackgroundColor(Color.parseColor("#F4F5F9"));
+        KeyboardInsets.install(window, findViewById(android.R.id.content), height -> {
 
-        if (content == null) {
-            return;
-        }
-
-        decorView.setBackgroundColor(Color.parseColor("#F4F5F9"));
-        content.setBackgroundColor(Color.TRANSPARENT);
-
-        decorView.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top = insets.getSystemWindowInsetTop();
-            int bottom = insets.getSystemWindowInsetBottom();
-            content.setPadding(0, top, 0, bottom);
-            return insets;
+            if (keyboardBridge != null) {
+                keyboardBridge.sendMessage(height);
+            }
         });
-        decorView.requestApplyInsets();
     }
+
+    NexoraLiveUpdateBridge keyboardBridge;
 }

@@ -137,11 +137,11 @@ export struct RemoteSidebarSection {
 
     build() {
         Column({ space: Space.sm }) {
-            // 头部对齐本地会话列表的 SectionHeader：标题 + 刷新/加载指示
+            // 电脑页标题和设备刷新入口
             Row() {
-                Text('电脑项目')
-                    .fontSize(FontSize.small)
-                    .fontColor($r('app.color.text_secondary'))
+                Text('电脑')
+                    .fontSize(FontSize.titleLarge).fontWeight(FontWeight.Bold)
+                    .fontColor($r('app.color.text_primary'))
                     .layoutWeight(1);
 
                 if (this.loading) {

@@ -51,12 +51,7 @@ export class AppState {
     private pendingLocals: ConversationItem[] = [];
 
     // 侧栏视图切换：对话列表 / 知识库列表
-    sidebarView: 'chat' | 'knowledge' | 'remote' = 'chat';
-
-    // 电脑视图刷新信号：切到「电脑」时 +1，驱动 RemoteSidebarSection 重新拉取设备状态。
-    // ArkUI 的 if 分支会复用已创建的组件实例，切回来不再触发 aboutToAppear，
-    // 必须由外部信号显式驱动刷新，否则设备在线状态要退出重进才更新。
-    remoteRefreshSeq: number = 0;
+    sidebarView: 'chat' | 'knowledge' = 'chat';
 
     // 知识库列表
     knowledgeList: KnowledgeItem[] = [];
@@ -519,7 +514,7 @@ export class AppState {
 
     // ---------- 侧栏视图与知识库 ----------
     // 切换侧栏视图：切到知识库时自动拉取一次列表，保证数据不过期
-    setSidebarView(view: 'chat' | 'knowledge' | 'remote'): void {
+    setSidebarView(view: 'chat' | 'knowledge'): void {
         if (this.sidebarView === view) {
             return;
         }
@@ -530,9 +525,6 @@ export class AppState {
             this.refreshKnowledgeList();
         }
 
-        if (view === 'remote') {
-            this.remoteRefreshSeq += 1;
-        }
     }
 
     async refreshKnowledgeList(): Promise<void> {

@@ -13,6 +13,7 @@ import { MainChat } from './MainChat';
 @Entry
 @Component
 struct Index {
+    @StorageProp('imePixels') private imePixels: number = 0;
     @State private app: AppState = AppState.shared;
     @State private ready: boolean = false;
     @State private loggedIn: boolean = false;
@@ -71,6 +72,7 @@ struct Index {
         }
         .width('100%')
         .height('100%')
+        .padding({ bottom: this.imePixels + 'px' })
         .backgroundColor($r('app.color.bg_page'));
     }
 

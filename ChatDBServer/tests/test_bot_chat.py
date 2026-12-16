@@ -2,6 +2,7 @@ import json
 import sys
 import threading
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,13 +17,31 @@ from App.Bot.store import BotStore
 from basis.Permission import session_auth
 
 
+class FakeModel:
+    def __init__(self, *args, **kwargs):
+        self.model_name = "test-model"
+        self.provider = "test"
+        self.handlers = {}
+
+    def _provider_use_responses_api(self, provider):
+        return True
+
+    def register_external_function_tool(self, definition, handler):
+        self.handlers[definition["name"]] = handler
+
+    def configure_external_tool_execution(self, **kwargs):
+        self.options = kwargs
+
+
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     app = Flask(__name__)
     app.config.update(TESTING=True, SECRET_KEY="bot-test-only", BOT_DATABASE_PATH=tmp_path / "bot.sqlite3")
     app.register_blueprint(routes.bot_bp)
     monkeypatch.setattr(session_auth, "load_users", lambda: {"alice": {}, "bob": {}})
-    return app
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        monkeypatch.setattr(service, "MEMORY_WORKER", pool)
+        yield app
 
 
 def client_for(app, owner):
@@ -46,7 +65,7 @@ def test_bot_recalls_across_fresh_context_and_keeps_owners_isolated(app, monkeyp
     def model_events(model, payload, rounds):
         if rounds == 1:
             summary = "比赛报名截止周五" if payload["user_message"] == "比赛报名截止周五" else ""
-            model.handler({"summary": summary})
+            model.handlers["save_memory_summary"]({"summary": summary})
             yield {"type": "done", "content": ""}
             return
 
@@ -54,7 +73,7 @@ def test_bot_recalls_across_fresh_context_and_keeps_owners_isolated(app, monkeyp
         message = payload["current_message"]
 
         if message == "报名什么时候截止？":
-            records = json.loads(model.handler({"query": "报名截止"}))
+            records = json.loads(model.handlers["search_memory"]({"query": "报名截止"}))
             reply = records[0]["summary"] if records else "没有找到相关回忆"
         else:
             reply = "收到"
@@ -62,9 +81,7 @@ def test_bot_recalls_across_fresh_context_and_keeps_owners_isolated(app, monkeyp
         yield {"type": "content", "content": reply}
         yield {"type": "done", "content": reply}
 
-    monkeypatch.setattr(service, "create_model", lambda *args, **kwargs: SimpleNamespace(model_name="test-model"))
-    monkeypatch.setattr(service, "register_bot_tool",
-                        lambda model, name, description, field, handler, required=False: setattr(model, "handler", handler))
+    monkeypatch.setattr(service, "create_model", FakeModel)
     monkeypatch.setattr(service, "model_events", model_events)
     real_extract = service.BotChat.extract_memory
 
@@ -139,7 +156,7 @@ def test_parallel_chains_share_active_context_and_thread_management(app, monkeyp
 
     def model_events(model, payload, rounds):
         if rounds == 1:
-            model.handler({"summary": ""})
+            model.handlers["save_memory_summary"]({"summary": ""})
             yield {"type": "done", "content": ""}
             return
 
@@ -155,9 +172,7 @@ def test_parallel_chains_share_active_context_and_thread_management(app, monkeyp
         yield {"type": "content", "content": "收到|||已按新要求调整"}
         yield {"type": "done", "content": "收到|||已按新要求调整"}
 
-    monkeypatch.setattr(service, "create_model", lambda *args, **kwargs: SimpleNamespace(model_name="test-model"))
-    monkeypatch.setattr(service, "register_bot_tool",
-                        lambda model, name, description, field, handler, required=False: setattr(model, "handler", handler))
+    monkeypatch.setattr(service, "create_model", FakeModel)
     monkeypatch.setattr(service, "model_events", model_events)
 
     alice_a = client_for(app, "alice")
@@ -187,3 +202,81 @@ def test_parallel_chains_share_active_context_and_thread_management(app, monkeyp
     assert alice_b.get("/api/bot/threads").json["threads"][0]["title"] == "新标题"
     assert alice_b.delete(f"/api/bot/threads/{thread_id}").status_code == 200
     assert alice_b.get("/api/bot/threads").json["threads"] == []
+
+
+def test_exa_results_and_failures():
+    model = FakeModel()
+    events = []
+    service.register_web_search_tool(model, True, events)
+    search = model.handlers["web_search"]
+
+    for result in [{"success": True, "results": [{"title": "ArkUI"}]},
+                   {"success": True, "results": []}, {"success": False, "error": "timeout"}]:
+        model.tool_executor = SimpleNamespace(handlers={"exa_web_search": lambda args: json.dumps(result)})
+        response = json.loads(search({"query": "ArkUI"}))
+
+        if result["success"]:
+            assert response["results"] == result["results"]
+        else:
+            assert "error" in response and "results" not in response
+
+    assert events[0]["stage"] == "searching_web"
+
+
+def test_proactive_account_and_delivery(app, monkeypatch):
+    from App.Bot.proactive import CheckIns
+
+    alice = client_for(app, "alice")
+    bob = client_for(app, "bob")
+    url = "/api/bot/proactive"
+    assert alice.post(url, json={}).json["enabled"]
+    assert bob.post(url, json={"enabled": False}).json["enabled"] is True
+    assert bob.post(url, json={}).json["enabled"] is True
+    assert alice.post(url, json={"enabled": 1}).status_code == 400
+    store = BotStore(app.config["BOT_DATABASE_PATH"])
+    worker = CheckIns(store)
+
+    with store.connect() as db:
+        db.execute("UPDATE bot_checkins SET due='' WHERE owner='alice'")
+
+    monkeypatch.setattr(worker, "compose", lambda owner, recent: "来聊聊新点子？")
+    worker.run()
+    worker.run()
+    thread = store.threads("alice")[0]["id"]
+    turns = store.turns("alice", thread)
+    assert len(turns) == 1 and turns[0]["kind"] == "proactive" and not turns[0]["message"]
+    assert not store.threads("bob")
+
+
+def test_checkin_limit_and_repeat_visits(tmp_path, monkeypatch):
+    from App.Bot.proactive import CheckIns
+
+    store = BotStore(tmp_path / "checkins.sqlite3")
+    worker = CheckIns(store)
+
+    def make_due():
+        with store.connect() as db:
+            db.execute("UPDATE bot_checkins SET due=''")
+            db.execute("UPDATE bot_turns SET created_at='2020-01-01'")
+
+    worker.register("alice")
+    make_due()
+    worker.register("alice")
+
+    with store.connect() as db:
+        assert db.execute("SELECT due FROM bot_checkins WHERE owner='alice'").fetchone()[0] == ""
+        db.execute("UPDATE bot_checkins SET due=NULL WHERE owner='alice'")
+
+    worker.register("alice")
+
+    with store.connect() as db:
+        assert db.execute("SELECT due FROM bot_checkins WHERE owner='alice'").fetchone()[0]
+
+    monkeypatch.setattr(worker, "compose", lambda owner, recent: str(len(recent)))
+
+    for _ in range(4):
+        make_due()
+        worker.deliver("alice")
+
+    thread = store.threads("alice")[0]["id"]
+    assert len(store.turns("alice", thread)) == 3

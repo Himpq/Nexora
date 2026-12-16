@@ -501,9 +501,33 @@
       ]
     ],
     [
+      "/api/bot/proactive",
+      [
+        "POST"
+      ]
+    ],
+    [
       "/api/bot/threads",
       [
         "GET"
+      ]
+    ],
+    [
+      "/api/bot/threads/<thread_id>",
+      [
+        "PATCH"
+      ]
+    ],
+    [
+      "/api/bot/threads/<thread_id>",
+      [
+        "DELETE"
+      ]
+    ],
+    [
+      "/api/bot/threads/<thread_id>/rename",
+      [
+        "POST"
       ]
     ],
     [
