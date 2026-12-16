@@ -39,15 +39,14 @@ export default class EntryAbility extends UIAbility {
     }
 
     // 键盘与系统栏统一配置：
-    // 1. 输入法弹出改为「压缩可用高度」而不是默认的整体上移/悬浮——
-    //    避免聊天页标题栏被顶出屏幕、输入栏（模型选择/发送按钮）被键盘盖住
+    // 1. 键盘避让由 Android 层 MainActivity 通过 WindowInsets padding 处理（ArkUI 引擎设为 NONE）
     // 2. 状态栏/导航栏（手势条）颜色对齐页面底色，消除底部白边；深浅两套色值取自 color.json
     private applyWindowChrome(windowStage: window.WindowStage): void {
         try {
             const win: window.Window = windowStage.getMainWindowSync();
 
-            // 键盘避让由 Android 层 MainActivity 通过 WindowInsets padding 处理，
-            // ArkUI 引擎设为 NONE 避免双重避让（SurfaceView 不响应 adjustResize，RESIZE 模式退化为 OFFSET）
+            // NONE 模式：ArkUI 引擎不处理键盘避让，由 Android 层 WindowInsets padding 实现
+            // OFFSET/RESIZE 在 ArkUI-X Android 上行为异常（中间留黑屏），故不用
             win.getUIContext().setKeyboardAvoidMode(KeyboardAvoid.NONE);
 
             const isDark: boolean = this.context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;

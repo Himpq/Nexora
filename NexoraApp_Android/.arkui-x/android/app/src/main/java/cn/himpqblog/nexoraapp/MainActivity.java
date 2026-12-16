@@ -15,8 +15,8 @@ import ohos.stage.ability.adapter.StageActivity;
 /**
  * ArkUI-X 跨平台 Activity。
  * 系统栏颜色由 EntryAbility.setWindowSystemBarProperties 配置，此处补充深色文字图标。
- * 键盘避让：SurfaceView 不响应 adjustResize，故手动监听 insets 设置 contentView padding，
- * 让 SurfaceView 随键盘高度缩小，实现等价 RESIZE 效果。
+ * 键盘避让：SurfaceView 不响应 adjustResize，故手动监听 insets 设置 contentView padding。
+ * decorView 背景设为页面底色，contentView 背景透明，padding 区域露出 decorView 底色而非白色。
  */
 public class MainActivity extends StageActivity {
     private static final String TAG = "NexoraLiveUpdate";
@@ -170,18 +170,21 @@ public class MainActivity extends StageActivity {
     /**
      * 手动键盘 resize：监听 WindowInsets，将系统栏 + 键盘高度设为 contentView padding。
      * SurfaceView 随 padding 缩小，内容区域等价 adjustResize。
-     * contentView 背景设为白色，padding 区域不露黑边。
+     * decorView 背景设为页面底色（#F4F5F9），contentView 背景透明，
+     * padding 区域露出 decorView 底色而非 contentView 的白色默认背景。
      */
     private void setupKeyboardResize() {
         Window window = getWindow();
+        View decorView = window.getDecorView();
         View content = findViewById(android.R.id.content);
+
         if (content == null) {
             return;
         }
 
-        content.setBackgroundColor(Color.WHITE);
+        decorView.setBackgroundColor(Color.parseColor("#F4F5F9"));
+        content.setBackgroundColor(Color.TRANSPARENT);
 
-        View decorView = window.getDecorView();
         decorView.setOnApplyWindowInsetsListener((v, insets) -> {
             int top = insets.getSystemWindowInsetTop();
             int bottom = insets.getSystemWindowInsetBottom();
