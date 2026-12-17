@@ -4,7 +4,7 @@
 
 import { HttpUtil, HttpResult } from './HttpUtil';
 import { Json } from './JsonUtil';
-import { BotThread, BotTurn, BotMemory } from './BotTypes';
+import { BotThread, BotTurn, BotMemory, StructuredMemory, ReminderItem, WatchlistItem } from './BotTypes';
 
 interface ThreadsResponse {
     threads: BotThread[];
@@ -24,6 +24,10 @@ interface RenameRequest {
 
 interface CheckInRegistration {
     enabled: boolean;
+}
+
+interface DndRequest {
+    until: string;
 }
 
 export class BotApi {
@@ -74,10 +78,13 @@ export class BotApi {
         }
     }
 
-    // 获取某线程的全部对话轮次
-    static async turns(threadId: string): Promise<BotTurn[]> {
-        const result: HttpResult = await HttpUtil.get(
-            '/api/bot/threads/' + encodeURIComponent(threadId) + '/turns');
+    // 获取某线程的对话轮次（支持增量拉取）
+    static async turns(threadId: string, sinceSeq: number = 0): Promise<BotTurn[]> {
+        const path: string = sinceSeq > 0
+            ? '/api/bot/threads/' + encodeURIComponent(threadId) + '/turns?since=' + sinceSeq
+            : '/api/bot/threads/' + encodeURIComponent(threadId) + '/turns';
+
+        const result: HttpResult = await HttpUtil.get(path);
 
         if (!result.ok) {
             throw new Error(result.code === 401 ? '会话已过期，请重新登录' : '获取对话记录失败');
@@ -120,6 +127,110 @@ export class BotApi {
 
         if (!result.ok) {
             throw new Error('删除记忆失败');
+        }
+    }
+
+    // 获取结构化记忆列表
+    static async structuredMemories(type?: string): Promise<StructuredMemory[]> {
+        const path: string = type !== undefined && type.length > 0
+            ? '/api/bot/memories/structured?type=' + encodeURIComponent(type)
+            : '/api/bot/memories/structured';
+
+        const result: HttpResult = await HttpUtil.get(path);
+
+        if (!result.ok) {
+            throw new Error(result.code === 401 ? '会话已过期，请重新登录' : '获取记忆失败');
+        }
+
+        const payload: Record<string, Object> | null = Json.parseObject(result.body);
+
+        if (payload === null) {
+            return [];
+        }
+
+        return Json.array(payload, 'memories') as StructuredMemory[];
+    }
+
+    // 删除结构化记忆
+    static async deleteStructuredMemory(id: string): Promise<void> {
+        const result: HttpResult = await HttpUtil.delete(
+            '/api/bot/memories/structured/' + encodeURIComponent(id));
+
+        if (!result.ok) {
+            throw new Error('删除记忆失败');
+        }
+    }
+
+    // 获取提醒列表
+    static async reminders(): Promise<ReminderItem[]> {
+        const result: HttpResult = await HttpUtil.get('/api/bot/reminders');
+
+        if (!result.ok) {
+            throw new Error(result.code === 401 ? '会话已过期，请重新登录' : '获取提醒失败');
+        }
+
+        const payload: Record<string, Object> | null = Json.parseObject(result.body);
+
+        if (payload === null) {
+            return [];
+        }
+
+        return Json.array(payload, 'reminders') as ReminderItem[];
+    }
+
+    // 取消提醒
+    static async cancelReminder(id: string): Promise<void> {
+        const result: HttpResult = await HttpUtil.delete(
+            '/api/bot/reminders/' + encodeURIComponent(id));
+
+        if (!result.ok) {
+            throw new Error('取消提醒失败');
+        }
+    }
+
+    // 获取关注列表
+    static async watchlist(): Promise<WatchlistItem[]> {
+        const result: HttpResult = await HttpUtil.get('/api/bot/watchlist');
+
+        if (!result.ok) {
+            throw new Error(result.code === 401 ? '会话已过期，请重新登录' : '获取关注列表失败');
+        }
+
+        const payload: Record<string, Object> | null = Json.parseObject(result.body);
+
+        if (payload === null) {
+            return [];
+        }
+
+        return Json.array(payload, 'watchlist') as WatchlistItem[];
+    }
+
+    // 取消关注
+    static async cancelWatchlist(id: string): Promise<void> {
+        const result: HttpResult = await HttpUtil.delete(
+            '/api/bot/watchlist/' + encodeURIComponent(id));
+
+        if (!result.ok) {
+            throw new Error('取消关注失败');
+        }
+    }
+
+    // 设置免打扰
+    static async setDnd(until: string): Promise<void> {
+        const body: DndRequest = { until: until };
+        const result: HttpResult = await HttpUtil.post('/api/bot/dnd', body);
+
+        if (!result.ok) {
+            throw new Error('设置免打扰失败');
+        }
+    }
+
+    // 清除免打扰
+    static async clearDnd(): Promise<void> {
+        const result: HttpResult = await HttpUtil.delete('/api/bot/dnd');
+
+        if (!result.ok) {
+            throw new Error('清除免打扰失败');
         }
     }
 }

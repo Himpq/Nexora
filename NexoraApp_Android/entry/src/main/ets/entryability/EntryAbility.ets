@@ -79,6 +79,7 @@ export default class EntryAbility extends UIAbility {
     }
 
     onBackground(): void {
+        AppStorage.setOrCreate<number>('botForegroundAt', 0);
         hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
 
         if (chatStream.isStreaming) {

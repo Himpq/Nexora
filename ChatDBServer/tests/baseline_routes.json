@@ -489,6 +489,18 @@
       ]
     ],
     [
+      "/api/bot/dnd",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/api/bot/dnd",
+      [
+        "DELETE"
+      ]
+    ],
+    [
       "/api/bot/memories",
       [
         "GET"
@@ -501,9 +513,57 @@
       ]
     ],
     [
+      "/api/bot/memories/structured",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/api/bot/memories/structured",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/api/bot/memories/structured/<memory_id>",
+      [
+        "PATCH"
+      ]
+    ],
+    [
+      "/api/bot/memories/structured/<memory_id>",
+      [
+        "DELETE"
+      ]
+    ],
+    [
+      "/api/bot/memories/structured/<memory_id>/source",
+      [
+        "GET"
+      ]
+    ],
+    [
       "/api/bot/proactive",
       [
         "POST"
+      ]
+    ],
+    [
+      "/api/bot/reminders",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/api/bot/reminders",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/api/bot/reminders/<reminder_id>",
+      [
+        "DELETE"
       ]
     ],
     [
@@ -534,6 +594,24 @@
       "/api/bot/threads/<thread_id>/turns",
       [
         "GET"
+      ]
+    ],
+    [
+      "/api/bot/watchlist",
+      [
+        "GET"
+      ]
+    ],
+    [
+      "/api/bot/watchlist",
+      [
+        "POST"
+      ]
+    ],
+    [
+      "/api/bot/watchlist/<watchlist_id>",
+      [
+        "DELETE"
       ]
     ],
     [

@@ -1,6 +1,7 @@
 import json
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
@@ -249,34 +250,47 @@ def test_proactive_account_and_delivery(app, monkeypatch):
 
 
 def test_checkin_limit_and_repeat_visits(tmp_path, monkeypatch):
-    from App.Bot.proactive import CheckIns
+    from App.Bot.proactive import CheckIns, Clock, DAILY_LIMIT, ROLLING_WINDOW_MINUTES, MIN_GAP_MINUTES
 
     store = BotStore(tmp_path / "checkins.sqlite3")
-    worker = CheckIns(store)
 
-    def make_due():
-        with store.connect() as db:
-            db.execute("UPDATE bot_checkins SET due=''")
-            db.execute("UPDATE bot_turns SET created_at='2020-01-01'")
+    base_time = datetime(2024, 6, 1, 0, 0, 0, tzinfo=timezone.utc)
 
+    class FakeClock(Clock):
+        def __init__(self):
+            self.frozen = base_time
+
+        def now(self):
+            return self.frozen
+
+    clock = FakeClock()
+    worker = CheckIns(store, clock)
+
+    monkeypatch.setattr("random.randint", lambda a, b: a)
     worker.register("alice")
-    make_due()
-    worker.register("alice")
 
-    with store.connect() as db:
-        assert db.execute("SELECT due FROM bot_checkins WHERE owner='alice'").fetchone()[0] == ""
-        db.execute("UPDATE bot_checkins SET due=NULL WHERE owner='alice'")
+    step = timedelta(minutes=ROLLING_WINDOW_MINUTES + MIN_GAP_MINUTES + 1)
+    msgCounter = [0]
 
-    worker.register("alice")
+    def compose(owner, recent):
+        msgCounter[0] += 1
+        return f"unique_msg_{msgCounter[0]}"
 
-    with store.connect() as db:
-        assert db.execute("SELECT due FROM bot_checkins WHERE owner='alice'").fetchone()[0]
+    monkeypatch.setattr(worker, "compose", compose)
 
-    monkeypatch.setattr(worker, "compose", lambda owner, recent: str(len(recent)))
-
-    for _ in range(4):
-        make_due()
+    for i in range(DAILY_LIMIT + 1):
+        clock.frozen = base_time + timedelta(minutes=10) + step * i
         worker.deliver("alice")
 
+        if i < DAILY_LIMIT - 1:
+            thread_id = store.threads("alice")[0]["id"]
+            with store.connect() as db:
+                db.execute(
+                    "INSERT INTO bot_turns(id, thread_id, message, reply, created_at, status, memory_status, kind) "
+                    "VALUES (?, ?, 'reply', 'ok', ?, 'complete', 'skipped', 'main')",
+                    (uuid4().hex, thread_id, clock.now_iso())
+                )
+
     thread = store.threads("alice")[0]["id"]
-    assert len(store.turns("alice", thread)) == 3
+    turns = store.turns("alice", thread)
+    assert len([t for t in turns if t["kind"] == "proactive"]) == DAILY_LIMIT

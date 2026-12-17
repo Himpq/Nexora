@@ -6,9 +6,12 @@ import { AppState } from '../../common/AppState';
 import { BotDelivery } from '../../common/BotDelivery';
 import { BotApi } from '../../common/BotApi';
 import { BotStreamHandle, readBotStream } from '../../common/BotStream';
-import { BotActiveTask, BotEvent, BotMemory, BotThread, BotTurn } from '../../common/BotTypes';
+import { BotActiveTask, BotEvent, BotMemory, BotThread, BotTurn, MemoryTab, StructuredMemory, ReminderItem, WatchlistItem } from '../../common/BotTypes';
 import { FontSize, Motion, Radius, Shadow, Size, Space } from '../../common/DesignToken';
 import { MarkdownView } from '../chat/MarkdownBlock';
+import { MemoryList } from './MemoryList';
+import { WatchlistList } from './WatchlistList';
+import { ReminderList } from './ReminderList';
 
 // 将回复按 ||| 分隔符拆分为多个气泡
 function splitImBubbles(reply: string): string[] {
@@ -54,6 +57,24 @@ export struct BotPage {
     @State private errorText: string = '';
     @State private busy: boolean = false;
 
+    // 阶段E：记忆面板三 tab
+    @State private memoryTab: MemoryTab = 'memories';
+    @State private structuredMemories: StructuredMemory[] = [];
+    @State private reminderItems: ReminderItem[] = [];
+    @State private watchlistItems: WatchlistItem[] = [];
+
+    // 阶段E：增量拉取
+    private fetchedSeq: number = 0;
+    private pollTimer: number = -1;
+    private pollGeneration: number = 0;
+    private pollError: string = '';
+
+    // 阶段E：未读标记
+    @State private unreadCount: number = 0;
+
+    // 阶段E：新消息提示（用户翻历史时不抢滚动位置）
+    @State private showNewMessages: boolean = false;
+
     // 注册后由云端安排主动消息，再次进入不改发送时间。
     private async registerCheckIns(): Promise<void> {
 
@@ -88,6 +109,7 @@ export struct BotPage {
     }
 
     aboutToDisappear(): void {
+        this.stopPolling();
         clearTimeout(this.keyboardTimer);
         this.abortAllTasks();
     }
@@ -99,15 +121,55 @@ export struct BotPage {
         void this.registerCheckIns();
     }
 
-    // 回到前台时取回离线期间的主动消息，保留正在输入的草稿。
-    private onResumeBot(): void {
+    // 页面隐藏或切到后台时使在途响应失效，避免旧请求写回。
+    private stopPolling(): void {
+        this.pollGeneration += 1;
+        clearTimeout(this.pollTimer);
+    }
 
-        if (this.visible && !this.busy && this.activeTasks.length === 0) {
-            void this.refreshTurns();
+    private onResumeBot(): void {
+        this.stopPolling();
+
+        if (this.visible && this.foregroundAt > 0) {
+            void this.pollTurns(this.pollGeneration);
         }
     }
 
-    private async refreshTurns(): Promise<void> {
+    // 请求完成后再计时，避免网络慢时并发轮询。
+    private async pollTurns(generation: number): Promise<void> {
+
+        if (!this.busy && this.activeTasks.length === 0) {
+            await this.refreshTurns(generation);
+        }
+
+        if (generation === this.pollGeneration) {
+            this.pollTimer = setTimeout((): void => {
+                void this.pollTurns(generation);
+            }, 8000);
+        }
+    }
+
+    private completedPrefix(turns: BotTurn[]): BotTurn[] {
+        // running 轮次完成时序号不变，游标必须停在第一条未完成消息之前。
+        const incoming: BotTurn[] = [];
+
+        for (const turn of turns) {
+
+            if (turn.status === 'running') {
+                break;
+            }
+
+            if (turn.sequence !== undefined) {
+                this.fetchedSeq = turn.sequence;
+            }
+
+            incoming.push(turn);
+        }
+
+        return incoming;
+    }
+
+    private async refreshTurns(generation: number): Promise<void> {
         const sequence: number = this.taskSeq;
         const original: string = this.threadId;
 
@@ -124,22 +186,50 @@ export struct BotPage {
                 target = threads[0].id;
             }
 
-            const turns: BotTurn[] = await BotApi.turns(target);
+            const isFirstLoad: boolean = original.length === 0;
+            const sinceSeq: number = isFirstLoad ? 0 : this.fetchedSeq;
+            const newTurns: BotTurn[] = await BotApi.turns(target, sinceSeq);
 
             // 请求期间用户可能已切换会话或开始发送，不能用旧快照覆盖。
-            if (sequence !== this.taskSeq || original !== this.threadId || this.busy) {
+            if (generation !== this.pollGeneration || sequence !== this.taskSeq || original !== this.threadId || this.busy) {
                 return;
             }
 
-            if (original.length === 0) {
-                this.following = true;
+            if (this.pollError.length > 0 && this.errorText === this.pollError) {
+                this.errorText = '';
             }
 
             this.threadId = target;
-            this.turns = turns;
 
+            const incoming: BotTurn[] = this.completedPrefix(newTurns);
+
+            if (isFirstLoad) {
+                this.following = true;
+                this.turns = incoming;
+                return;
+            }
+
+            if (incoming.length === 0) {
+                return;
+            }
+
+            const ids: Set<string> = new Set(this.turns.map((item: BotTurn): string => item.id));
+            const added: BotTurn[] = incoming.filter((item: BotTurn): boolean => !ids.has(item.id));
+
+            if (added.length > 0) {
+                this.turns = this.turns.concat(added);
+
+                if (!this.following) {
+                    this.unreadCount += added.length;
+                    this.showNewMessages = true;
+                }
+            }
         } catch (error) {
-            this.errorText = (error as Error).message;
+
+            if (generation === this.pollGeneration && sequence === this.taskSeq) {
+                this.pollError = (error as Error).message;
+                this.errorText = this.pollError;
+            }
         }
     }
 
@@ -152,7 +242,10 @@ export struct BotPage {
         try {
             const turns: BotTurn[] = await BotApi.turns(id);
             this.threadId = id;
-            this.turns = turns;
+            this.fetchedSeq = 0;
+            this.turns = this.completedPrefix(turns);
+            this.unreadCount = 0;
+            this.showNewMessages = false;
             this.showMemorySheet = false;
             this.following = true;
         } catch (error) {
@@ -342,20 +435,26 @@ export struct BotPage {
         }
     }
 
-    private async loadMemories(query: string, deleteId: string = ''): Promise<void> {
+    // 打开记忆面板，加载当前 tab 的数据
+    private async openMemoryPanel(): Promise<void> {
+        this.getUIContext().getFocusController().clearFocus();
+        this.showMemorySheet = true;
+        await this.loadMemoryTabData();
+    }
+
+    // 加载当前 tab 对应的数据
+    private async loadMemoryTabData(): Promise<void> {
         this.busy = true;
         this.errorText = '';
-        if (!this.showMemorySheet) {
-            this.getUIContext().getFocusController().clearFocus();
-            this.showMemorySheet = true;
-        }
 
         try {
-            if (deleteId.length > 0) {
-                await BotApi.deleteMemory(deleteId);
+            if (this.memoryTab === 'memories') {
+                this.structuredMemories = await BotApi.structuredMemories();
+            } else if (this.memoryTab === 'watchlist') {
+                this.watchlistItems = await BotApi.watchlist();
+            } else if (this.memoryTab === 'reminders') {
+                this.reminderItems = await BotApi.reminders();
             }
-
-            this.memories = await BotApi.memories(query);
         } catch (error) {
             this.errorText = (error as Error).message;
         } finally {
@@ -363,9 +462,62 @@ export struct BotPage {
         }
     }
 
+    // 删除结构化记忆后刷新列表
+    private async deleteStructuredMemory(id: string): Promise<void> {
+        this.busy = true;
+        this.errorText = '';
+
+        try {
+            await BotApi.deleteStructuredMemory(id);
+            this.structuredMemories = await BotApi.structuredMemories();
+        } catch (error) {
+            this.errorText = (error as Error).message;
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    // 取消提醒后刷新列表
+    private async cancelReminder(id: string): Promise<void> {
+        this.busy = true;
+        this.errorText = '';
+
+        try {
+            await BotApi.cancelReminder(id);
+            this.reminderItems = await BotApi.reminders();
+        } catch (error) {
+            this.errorText = (error as Error).message;
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    // 取消关注后刷新列表
+    private async cancelWatchlist(id: string): Promise<void> {
+        this.busy = true;
+        this.errorText = '';
+
+        try {
+            await BotApi.cancelWatchlist(id);
+            this.watchlistItems = await BotApi.watchlist();
+        } catch (error) {
+            this.errorText = (error as Error).message;
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    // 点击"有新消息"按钮：滚动到底部并清除未读
+    private jumpToNewMessages(): void {
+        this.following = true;
+        this.unreadCount = 0;
+        this.showNewMessages = false;
+        this.followLatest();
+    }
+
     // ---------- UI 区域 ----------
 
-    // 顶部栏：返回 + Bot活动状态 + 记忆
+    // 顶部栏：返回 + Bot活动状态 + 记忆（带未读标记）
     @Builder
     private topBar() {
         Row({ space: Space.sm }) {
@@ -378,6 +530,16 @@ export struct BotPage {
                         .fontSize(FontSize.title)
                         .fontWeight(FontWeight.Bold)
                         .fontColor($r('app.color.text_primary'));
+
+                    // 未读标记：有未读消息时在标题旁显示红点
+                    if (this.unreadCount > 0) {
+                        Text(this.unreadCount > 99 ? '99+' : this.unreadCount.toString())
+                            .fontSize(FontSize.caption)
+                            .fontColor($r('app.color.text_inverse'))
+                            .padding({ left: Space.xs, right: Space.xs, top: 1, bottom: 1 })
+                            .borderRadius(Radius.full)
+                            .backgroundColor($r('app.color.text_danger'));
+                    }
                 } else if (this.activeTasks.length === 1) {
                     LoadingProgress()
                         .width(Size.iconSmall).height(Size.iconSmall)
@@ -415,7 +577,7 @@ export struct BotPage {
             }
             .width(Size.touchTarget).height(Size.touchTarget)
             .backgroundColor(Color.Transparent)
-            .onClick(() => void this.loadMemories(''));
+            .onClick(() => void this.openMemoryPanel());
         }
         .width('100%').height(50).padding({ left: Space.sm, right: Space.sm });
     }
@@ -480,7 +642,7 @@ export struct BotPage {
                     .fontSize(FontSize.small).fontWeight(FontWeight.Medium)
                     .fontColor($r('app.color.text_brand'))
                     .backgroundColor($r('app.color.brand_soft'))
-                    .onClick(() => void this.loadMemories(''));
+                    .onClick(() => void this.openMemoryPanel());
             }
             .justifyContent(FlexAlign.Center).margin({ top: Space.sm });
         }
@@ -679,7 +841,29 @@ export struct BotPage {
             })
             .onScrollStop(() => {
                 this.following = this.chatScroll.isAtEnd();
+
+                // 用户滚到底部时清除未读标记
+                if (this.following) {
+                    this.unreadCount = 0;
+                    this.showNewMessages = false;
+                }
             });
+
+            // 新消息提示入口：用户翻历史时，底部显示"有新消息"按钮
+            if (this.showNewMessages) {
+                Button(this.unreadCount > 0 ? this.unreadCount + ' 条新消息 ↓' : '新消息 ↓',
+                    { type: ButtonType.Normal })
+                    .height(36)
+                    .padding({ left: Space.lg, right: Space.lg })
+                    .borderRadius(Radius.full)
+                    .fontSize(FontSize.small)
+                    .fontWeight(FontWeight.Medium)
+                    .fontColor($r('app.color.text_inverse'))
+                    .backgroundColor($r('app.color.brand_primary'))
+                    .shadow(Shadow.card)
+                    .onClick(() => this.jumpToNewMessages())
+                    .transition(TransitionEffect.OPACITY.animation({ duration: Motion.durationFast, curve: Motion.easeOut }));
+            }
 
             this.composerBar();
         }
@@ -688,77 +872,60 @@ export struct BotPage {
         .backgroundColor($r('app.color.bg_page'));
     }
 
+    // 记忆面板 tab 栏
+    @Builder
+    private memoryTabBar() {
+        Row({ space: Space.sm }) {
+            ForEach([
+                { tab: 'memories', label: '记忆' },
+                { tab: 'watchlist', label: '关注' },
+                { tab: 'reminders', label: '待办' }
+            ], (item: Record<string, string>) => {
+                Button(item['label'], { type: ButtonType.Normal })
+                    .height(36)
+                    .padding({ left: Space.lg, right: Space.lg })
+                    .borderRadius(Radius.full)
+                    .fontSize(FontSize.small)
+                    .fontWeight(this.memoryTab === item['tab'] ? FontWeight.Bold : FontWeight.Normal)
+                    .fontColor(this.memoryTab === item['tab'] ? $r('app.color.text_inverse') : $r('app.color.text_secondary'))
+                    .backgroundColor(this.memoryTab === item['tab'] ? $r('app.color.brand_primary') : $r('app.color.bg_sunken'))
+                    .onClick(() => {
+                        this.memoryTab = item['tab'] as MemoryTab;
+                        void this.loadMemoryTabData();
+                    });
+            }, (item: Record<string, string>) => item['tab']);
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ top: Space.sm, bottom: Space.sm });
+    }
+
     // 记忆面板内容
     @Builder
     private memorySheetContent() {
         Column({ space: Space.md }) {
-            Text('过往回忆')
-                .fontSize(FontSize.titleLarge)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-                .width('100%');
+            this.memoryTabBar();
 
-            TextInput({ placeholder: '搜索聊过的事、日期或关键词…' })
-                .height(40).borderRadius(Radius.lg).padding({ left: Space.md, right: Space.md })
-                .fontSize(FontSize.small)
-                .backgroundColor($r('app.color.bg_sunken'))
-                .fontColor($r('app.color.text_primary'))
-                .onChange((val: string) => {
-                    if (val.trim().length > 0) {
-                        void this.loadMemories(val);
-                    }
+            if (this.memoryTab === 'memories') {
+                MemoryList({
+                    memories: this.structuredMemories,
+                    busy: this.busy,
+                    onDelete: (id: string) => void this.deleteStructuredMemory(id),
+                    onOpenSource: (threadId: string, turnId: string) => void this.openThread(threadId, turnId)
                 });
-
-            if (this.memories.length === 0 && !this.busy) {
-                Text('对话结束后，重要信息会自动整理到这里')
-                    .fontSize(FontSize.small)
-                    .fontColor($r('app.color.text_tertiary'))
-                    .width('100%').textAlign(TextAlign.Center)
-                    .padding(Space.xl);
+            } else if (this.memoryTab === 'watchlist') {
+                WatchlistList({
+                    items: this.watchlistItems,
+                    busy: this.busy,
+                    onCancel: (id: string) => void this.cancelWatchlist(id)
+                });
+            } else if (this.memoryTab === 'reminders') {
+                ReminderList({
+                    items: this.reminderItems,
+                    busy: this.busy,
+                    onCancel: (id: string) => void this.cancelReminder(id)
+                });
             }
-
-            List({ space: Space.sm }) {
-                ForEach(this.memories, (memory: BotMemory) => {
-                    ListItem() {
-                        Column({ space: Space.sm }) {
-                            Row({ space: Space.xs }) {
-                                if (memory.created_at !== undefined) {
-                                    Text(memory.created_at.slice(0, 10))
-                                        .fontSize(FontSize.caption)
-                                        .fontColor($r('app.color.text_tertiary'));
-                                }
-                                Blank();
-                                Button('删除', { type: ButtonType.Normal })
-                                    .height(28).padding({ left: Space.sm, right: Space.sm }).borderRadius(Radius.full)
-                                    .fontSize(FontSize.caption)
-                                    .fontColor($r('app.color.text_danger'))
-                                    .backgroundColor($r('app.color.bg_danger_soft'))
-                                    .enabled(!this.busy)
-                                    .onClick(() => void this.loadMemories('', memory.id));
-                            }
-                            .width('100%');
-
-                            Text(memory.summary)
-                                .fontSize(FontSize.body)
-                                .fontColor($r('app.color.text_primary'))
-                                .width('100%');
-
-                            Button('回到原对话', { type: ButtonType.Normal })
-                                .height(34).padding({ left: Space.md, right: Space.md }).borderRadius(Radius.full)
-                                .fontSize(FontSize.caption).fontWeight(FontWeight.Medium)
-                                .fontColor($r('app.color.text_brand'))
-                                .backgroundColor($r('app.color.brand_soft'))
-                                .enabled(!this.busy)
-                                .onClick(() => void this.openThread(memory.thread_id, memory.turn_id));
-                        }
-                        .width('100%').padding(Space.lg).borderRadius(Radius.lg)
-                        .backgroundColor($r('app.color.bg_card'))
-                        .shadow(Shadow.card)
-                        .alignItems(HorizontalAlign.Start);
-                    }
-                }, (memory: BotMemory) => memory.id)
-            }
-            .layoutWeight(1).width('100%').scrollBar(BarState.Off).edgeEffect(EdgeEffect.Spring);
         }
         .width('100%').layoutWeight(1)
         .padding({ top: Space.md, left: Space.lg, right: Space.lg, bottom: Space.lg })

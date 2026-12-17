@@ -1,3 +1,5 @@
+from datetime import datetime
+from App.Bot.actions import ACTION_PROMPT, BEIJING, BotActions
 import json
 import logging
 from concurrent.futures import ThreadPoolExecutor
@@ -57,9 +59,10 @@ def model_events(model, payload, rounds):
 
 def register_bot_tool(model, name, description, field, handler):
     """Expose only the Bot action required by the current model run."""
+    properties = {field: {"type": "string"}} if isinstance(field, str) else field
     definition = {"name": name, "description": description,
-                  "parameters": {"type": "object", "properties": {field: {"type": "string"}},
-                                 "required": [field], "additionalProperties": False}}
+                  "parameters": {"type": "object", "properties": properties,
+                                 "required": list(properties), "additionalProperties": False}}
 
     if model._provider_use_responses_api(model.provider):
         tool = {"type": "function", **definition}
@@ -199,7 +202,10 @@ class BotChat:
                 else:
                     yield {"type": "status", "stage": "thinking", "text": "正在思考…"}
 
-            prompt = CHAT_PROMPT
+            from App.Bot.proactive import CheckIns
+
+            CheckIns(self.store).after_user_message(owner)
+            prompt = CHAT_PROMPT + ACTION_PROMPT + "当前北京时间 " + datetime.now(BEIJING).isoformat(timespec="minutes")
 
             if style == "im":
                 prompt += IM_STYLE_PROMPT
@@ -208,6 +214,8 @@ class BotChat:
                 prompt += BTW_PROMPT
 
             model = create_model(owner, prompt, "chat")
+            actions = BotActions(self.store, owner, thread_id, turn_id)
+            actions.register(model, register_bot_tool)
             register_bot_tool(model, "search_memory", "搜索本账号 Bot 的旧对话回忆。", "query", recall)
             register_web_search_tool(model, status_events, pending_statuses)
             register_knowledge_search_tool(model, status_events, pending_statuses)
@@ -244,11 +252,16 @@ class BotChat:
                 if kind_ev == "done":
                     reply = event.get("content") or "".join(chunks)
 
-                    if not reply.strip() or not self.store.finish(turn_id, "complete", reply, model.model_name):
+                    if not reply.strip() or not self.store.finish(
+                        turn_id, "complete", reply, model.model_name, extract=not actions.handled_memory
+                    ):
                         raise RuntimeError("Bot generation returned an empty or expired turn")
 
                     finished = True
-                    self.queue_memory(turn_id)
+
+                    if not actions.handled_memory:
+                        self.queue_memory(turn_id)
+
                     yield {"type": "done", "reply": reply, "sources": list(recalled.values()), "kind": kind}
                     return
 
